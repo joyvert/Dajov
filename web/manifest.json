@@ -1,0 +1,35 @@
+{
+    "name": "Dajov — Audio & Video HD",
+    "short_name": "Dajov",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#030408",
+    "theme_color": "#030408",
+    "description": "Reproductor multiplataforma de música y video HD con ambiente dinámico, letras LRCLIB y salas en vivo.",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

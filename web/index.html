@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="Dajov — Reproductor de música y video HD de alto rendimiento.">
+  <meta name="theme-color" content="#030408">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Dajov">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>Dajov — Audio &amp; Video HD</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      background-color: #030408;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+    }
+    #dajov-yt-shell {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      width: 320px;
+      height: 180px;
+      z-index: -3;
+      opacity: 1;
+      pointer-events: none;
+      overflow: hidden;
+      border-radius: 20px;
+      background-color: #030408;
+    }
+    #dajov-yt-bg {
+      position: fixed;
+      left: 0;
+      top: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: -1;
+      opacity: 0;
+      pointer-events: none;
+      overflow: hidden;
+      filter: blur(8px) saturate(1.22) brightness(0.72);
+      transition: opacity 0.6s ease;
+    }
+    #dajov-yt-bg iframe {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+      pointer-events: none;
+    }
+    #dajov-bg-shield {
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      background-color: #030408;
+      pointer-events: none;
+    }
+    #dajov-yt-shell iframe {
+      position: absolute;
+      top: -70px;
+      left: 0;
+      width: 100%;
+      height: calc(100% + 140px);
+      border: 0;
+      display: block;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="dajov-yt-shell">
+    <div id="dajov-yt-inner"></div>
+  </div>
+  <div id="dajov-bg-shield"></div>
+  <div id="dajov-yt-bg">
+    <div id="dajov-yt-bg-inner"></div>
+  </div>
+  <script>
+    (function () {
+      var player = null;
+      var playerReady = false;
+      var pendingAction = null;
+      var currentVideoId = '';
+      var currentVolume = 85;
+      var playerState = -1;
+      var lastErrorCode = 0;
+
+      function hideCaptions(p) {
+        if (!p) return;
+        try {
+          if (typeof p.unloadModule === 'function') {
+            p.unloadModule('captions');
+            p.unloadModule('cc');
+          }
+        } catch (_) {}
+      }
+
+      function createPlayer() {
+        if (player || !window.YT || !window.YT.Player) return;
+        player = new window.YT.Player('dajov-yt-inner', {
+          width: '100%',
+          height: '100%',
+          videoId: '4NRXx6U8ABQ',
+          playerVars: {
+            autoplay: 0,
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
+            cc_load_policy: 0,
+            iv_load_policy: 3,
+            modestbranding: 1,
+            playsinline: 1,
+            rel: 0,
+            enablejsapi: 1,
+            origin: window.location.origin
+          },
+          events: {
+            onReady: function () {
+              playerReady = true;
+              try {
+                player.setVolume(currentVolume);
+              } catch (_) {}
+              hideCaptions(player);
+              if (pendingAction) {
+                var fn = pendingAction;
+                pendingAction = null;
+                fn();
+              }
+            },
+            onStateChange: function (e) {
+              playerState = e.data;
+              hideCaptions(player);
+              if (e.data === 1 || e.data === 2 || e.data === 3 || e.data === 5) {
+                lastErrorCode = 0;
+              }
+              syncBackdrop();
+            },
+            onError: function (e) {
+              lastErrorCode = e.data || 1;
+              playerState = -1;
+            }
+          }
+        });
+      }
+
+      // ---- Fondo dinámico: segundo reproductor silenciado, desenfocado y
+      // fusionado (mix-blend-mode: screen) detrás de los controles. ----
+      var bgPlayer = null;
+      var bgReady = false;
+      var bgVisible = false;
+      var bgVideoId = '';
+      var lastBgSeekAt = 0;
+      var currentBgRate = 1.0;
+
+      function layoutBackdrop() {
+        var el = document.getElementById('dajov-yt-bg');
+        if (!el) return;
+        var vw = window.innerWidth;
+        var vh = window.innerHeight;
+        var w = Math.max(vw, vh * 16 / 9) * 1.18;
+        var h = w * 9 / 16;
+        el.style.width = Math.round(w) + 'px';
+        el.style.height = Math.round(h) + 'px';
+        el.style.left = Math.round((vw - w) / 2) + 'px';
+        el.style.top = Math.round((vh - h) / 2) + 'px';
+      }
+
+      function ensureBackdropPlayer() {
+        if (bgPlayer || !window.YT || !window.YT.Player) return;
+        bgPlayer = new window.YT.Player('dajov-yt-bg-inner', {
+          width: '100%',
+          height: '100%',
+          playerVars: {
+            autoplay: 0,
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
+            cc_load_policy: 0,
+            iv_load_policy: 3,
+            modestbranding: 1,
+            playsinline: 1,
+            rel: 0,
+            mute: 1,
+            enablejsapi: 1,
+            origin: window.location.origin
+          },
+          events: {
+            onReady: function () {
+              bgReady = true;
+              try { bgPlayer.mute(); } catch (_) {}
+              hideCaptions(bgPlayer);
+              syncBackdrop();
+            }
+          }
+        });
+      }
+
+      function syncBackdrop() {
+        if (!bgVisible || !bgReady || !player || !playerReady || !currentVideoId) return;
+        try {
+          bgPlayer.mute();
+          var mainTime = player.getCurrentTime() || 0;
+          var mainState = player.getPlayerState();
+
+          if (bgVideoId !== currentVideoId) {
+            bgVideoId = currentVideoId;
+            currentBgRate = 1.0;
+            lastBgSeekAt = Date.now();
+            bgPlayer.setPlaybackRate(1.0);
+            bgPlayer.loadVideoById({
+              videoId: currentVideoId,
+              startSeconds: mainTime + 0.18
+            });
+            return;
+          }
+
+          var bgState = bgPlayer.getPlayerState();
+          var bgTime = bgPlayer.getCurrentTime() || 0;
+
+          if (mainState !== 1) {
+            if (bgState === 1) {
+              bgPlayer.pauseVideo();
+            }
+            if (currentBgRate !== 1.0) {
+              currentBgRate = 1.0;
+              bgPlayer.setPlaybackRate(1.0);
+            }
+            if (mainState === 2 && Math.abs(mainTime - bgTime) > 0.25 && Date.now() - lastBgSeekAt > 600) {
+              lastBgSeekAt = Date.now();
+              bgPlayer.seekTo(mainTime, true);
+            }
+            return;
+          }
+
+          if (bgState !== 1 && bgState !== 3) {
+            bgPlayer.playVideo();
+          }
+
+          var drift = mainTime - bgTime;
+          if (Math.abs(drift) > 0.60) {
+            if (Date.now() - lastBgSeekAt > 900) {
+              lastBgSeekAt = Date.now();
+              currentBgRate = 1.0;
+              bgPlayer.setPlaybackRate(1.0);
+              bgPlayer.seekTo(mainTime + 0.16, true);
+            }
+          } else if (Math.abs(drift) > 0.10) {
+            var targetRate = drift > 0 ? 1.25 : 0.75;
+            if (currentBgRate !== targetRate) {
+              currentBgRate = targetRate;
+              bgPlayer.setPlaybackRate(targetRate);
+            }
+          } else if (Math.abs(drift) <= 0.06 && currentBgRate !== 1.0) {
+            currentBgRate = 1.0;
+            bgPlayer.setPlaybackRate(1.0);
+          }
+        } catch (_) {}
+      }
+
+      setInterval(syncBackdrop, 250);
+      window.addEventListener('resize', layoutBackdrop);
+
+      window.onYouTubeIframeAPIReady = function () {
+        createPlayer();
+        ensureBackdropPlayer();
+      };
+
+      // Precargar el script de YouTube IFrame API desde el inicio para que
+      // al primer clic del usuario el reproductor ya esté listo y suene sin bloqueo.
+      (function loadYouTubeApi() {
+        if (window.YT && window.YT.Player) {
+          createPlayer();
+          ensureBackdropPlayer();
+          return;
+        }
+        var tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        tag.async = true;
+        document.head.appendChild(tag);
+      })();
+
+      window.dajovYT = {
+        loadVideo: function (videoId, startSeconds, autoPlay) {
+          currentVideoId = videoId || '';
+          lastErrorCode = 0;
+          playerState = playerReady ? 3 : -1;
+          var run = function () {
+            if (!player || !playerReady) return;
+            try {
+              if (currentVolume === 0) {
+                player.mute();
+              } else {
+                player.unMute();
+                player.setVolume(currentVolume);
+              }
+              if (autoPlay) {
+                player.loadVideoById({
+                  videoId: videoId,
+                  startSeconds: startSeconds || 0
+                });
+                if (bgPlayer && bgReady) {
+                  bgVideoId = videoId;
+                  currentBgRate = 1.0;
+                  lastBgSeekAt = Date.now();
+                  bgPlayer.mute();
+                  bgPlayer.setPlaybackRate(1.0);
+                  if (bgVisible) {
+                    bgPlayer.loadVideoById({
+                      videoId: videoId,
+                      startSeconds: startSeconds || 0
+                    });
+                  } else {
+                    bgPlayer.cueVideoById({
+                      videoId: videoId,
+                      startSeconds: startSeconds || 0
+                    });
+                  }
+                }
+              } else {
+                player.cueVideoById({
+                  videoId: videoId,
+                  startSeconds: startSeconds || 0
+                });
+              }
+            } catch (_) {}
+          };
+          if (playerReady) {
+            run();
+          } else {
+            pendingAction = run;
+            createPlayer();
+          }
+        },
+        play: function () {
+          var run = function () {
+            if (!player || !playerReady) return;
+            try {
+              if (currentVolume > 0) {
+                player.unMute();
+                player.setVolume(currentVolume);
+              }
+              player.playVideo();
+              syncBackdrop();
+            } catch (_) {}
+          };
+          if (playerReady) {
+            run();
+          } else {
+            pendingAction = run;
+          }
+        },
+        pause: function () {
+          if (player && playerReady) {
+            try { player.pauseVideo(); } catch (_) {}
+          }
+          if (bgPlayer && bgReady) {
+            try { bgPlayer.pauseVideo(); } catch (_) {}
+          }
+        },
+        seekTo: function (seconds) {
+          if (player && playerReady) {
+            try { player.seekTo(seconds, true); } catch (_) {}
+          }
+          if (bgPlayer && bgReady) {
+            try {
+              lastBgSeekAt = Date.now();
+              currentBgRate = 1.0;
+              bgPlayer.setPlaybackRate(1.0);
+              bgPlayer.seekTo(seconds, true);
+            } catch (_) {}
+          }
+        },
+        setVolume: function (vol) {
+          currentVolume = Math.max(0, Math.min(100, vol));
+          if (player && playerReady) {
+            try {
+              if (currentVolume === 0) {
+                player.mute();
+              } else {
+                player.unMute();
+                player.setVolume(currentVolume);
+              }
+            } catch (_) {}
+          }
+        },
+        setStageRect: function (left, top, width, height, visible) {
+          var shell = document.getElementById('dajov-yt-shell');
+          if (!shell) return;
+          if (visible && width > 40 && height > 40) {
+            shell.style.left = Math.round(left) + 'px';
+            shell.style.top = Math.round(top) + 'px';
+            shell.style.right = 'auto';
+            shell.style.bottom = 'auto';
+            shell.style.width = Math.round(width) + 'px';
+            shell.style.height = Math.round(height) + 'px';
+            shell.style.zIndex = '9999';
+            shell.style.pointerEvents = 'none';
+          } else {
+            shell.style.left = 'auto';
+            shell.style.top = 'auto';
+            shell.style.right = '16px';
+            shell.style.bottom = '16px';
+            shell.style.width = '320px';
+            shell.style.height = '180px';
+            shell.style.zIndex = '-3';
+            shell.style.pointerEvents = 'none';
+          }
+        },
+        setBackdropVisible: function (visible) {
+          var el = document.getElementById('dajov-yt-bg');
+          if (!el) return;
+          var next = !!visible;
+          if (next === bgVisible) return;
+          bgVisible = next;
+          if (bgVisible) {
+            layoutBackdrop();
+            el.style.opacity = '0.58';
+            ensureBackdropPlayer();
+            syncBackdrop();
+          } else {
+            el.style.opacity = '0';
+            if (bgPlayer && bgReady) {
+              try { bgPlayer.pauseVideo(); } catch (_) {}
+            }
+          }
+        },
+        stop: function () {
+          if (bgPlayer && bgReady) {
+            try { bgPlayer.stopVideo(); } catch (_) {}
+          }
+          if (player && playerReady) {
+            try { player.stopVideo(); } catch (_) {}
+          }
+        },
+        getSnapshot: function () {
+          var posSec = 0;
+          var durSec = 0;
+          var liveState = playerState;
+          if (player && playerReady) {
+            try {
+              if (typeof player.getPlayerState === 'function') {
+                liveState = player.getPlayerState();
+              }
+              if (typeof player.getCurrentTime === 'function') {
+                posSec = player.getCurrentTime() || 0;
+              }
+              if (typeof player.getDuration === 'function') {
+                durSec = player.getDuration() || 0;
+              }
+            } catch (_) {}
+          }
+          return JSON.stringify({
+            videoId: currentVideoId,
+            ready: playerReady,
+            state: liveState,
+            positionMs: Math.round(posSec * 1000),
+            durationMs: Math.round(durSec * 1000),
+            errorCode: lastErrorCode
+          });
+        }
+      };
+    })();
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

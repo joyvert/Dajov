@@ -1,0 +1,866 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:dajov/core/theme/ambient_palette_provider.dart';
+import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
+import 'package:dajov/features/listen_together/presentation/providers/listen_together_provider.dart';
+import 'package:dajov/features/player/data/engine/dajov_audio_handler.dart';
+import 'package:dajov/features/player/data/engine/dajov_media_engine.dart';
+import 'package:dajov/features/player/data/engine/web_youtube_bridge.dart';
+import 'package:dajov/features/player/domain/entities/dajov_track.dart';
+import 'package:dajov/features/player/domain/entities/playback_enums.dart';
+import 'package:dajov/features/player/presentation/providers/player_engine_providers.dart';
+import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
+import 'package:dajov/features/search/domain/entities/search_models.dart';
+import 'package:dajov/features/search/domain/repositories/media_source_repository.dart';
+import 'package:dajov/features/search/presentation/providers/search_providers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+export 'package:dajov/features/player/domain/entities/playback_enums.dart';
+
+@immutable
+class PlayerUiState {
+  const PlayerUiState({
+    required this.currentTrack,
+    required this.queue,
+    required this.isPlaying,
+    required this.mode,
+    required this.position,
+    required this.duration,
+    required this.bufferedPosition,
+    required this.volume,
+    required this.isMuted,
+    required this.isShuffleEnabled,
+    required this.repeatMode,
+    required this.favoriteIds,
+    this.isBuffering = false,
+    this.isSwitchingMode = false,
+    this.hasActiveStream = false,
+    this.videoQualityLabel,
+    this.audioBitrateKbps,
+    this.errorMessage,
+  });
+
+  final DajovTrack currentTrack;
+  final List<DajovTrack> queue;
+  final bool isPlaying;
+  final PlaybackMode mode;
+  final Duration position;
+  final Duration duration;
+  final Duration bufferedPosition;
+  final double volume;
+  final bool isMuted;
+  final bool isShuffleEnabled;
+  final PlaybackRepeatMode repeatMode;
+  final Set<String> favoriteIds;
+  final bool isBuffering;
+  final bool isSwitchingMode;
+  final bool hasActiveStream;
+  final String? videoQualityLabel;
+  final int? audioBitrateKbps;
+  final String? errorMessage;
+
+  bool get isCurrentFavorite => favoriteIds.contains(currentTrack.id);
+
+  bool get isBusy => isBuffering || isSwitchingMode;
+
+  Duration get effectiveDuration =>
+      duration > Duration.zero ? duration : currentTrack.duration;
+
+  double get progress {
+    final int totalMs = effectiveDuration.inMilliseconds;
+    if (totalMs <= 0) return 0.0;
+    return (position.inMilliseconds / totalMs).clamp(0.0, 1.0);
+  }
+
+  double get bufferedProgress {
+    final int totalMs = effectiveDuration.inMilliseconds;
+    if (totalMs <= 0) return 0.0;
+    return (bufferedPosition.inMilliseconds / totalMs).clamp(0.0, 1.0);
+  }
+
+  PlayerUiState copyWith({
+    DajovTrack? currentTrack,
+    List<DajovTrack>? queue,
+    bool? isPlaying,
+    PlaybackMode? mode,
+    Duration? position,
+    Duration? duration,
+    Duration? bufferedPosition,
+    double? volume,
+    bool? isMuted,
+    bool? isShuffleEnabled,
+    PlaybackRepeatMode? repeatMode,
+    Set<String>? favoriteIds,
+    bool? isBuffering,
+    bool? isSwitchingMode,
+    bool? hasActiveStream,
+    String? videoQualityLabel,
+    int? audioBitrateKbps,
+    String? errorMessage,
+    bool clearError = false,
+    bool clearStreamMetadata = false,
+  }) {
+    return PlayerUiState(
+      currentTrack: currentTrack ?? this.currentTrack,
+      queue: queue ?? this.queue,
+      isPlaying: isPlaying ?? this.isPlaying,
+      mode: mode ?? this.mode,
+      position: position ?? this.position,
+      duration: duration ?? this.duration,
+      bufferedPosition: bufferedPosition ?? this.bufferedPosition,
+      volume: volume ?? this.volume,
+      isMuted: isMuted ?? this.isMuted,
+      isShuffleEnabled: isShuffleEnabled ?? this.isShuffleEnabled,
+      repeatMode: repeatMode ?? this.repeatMode,
+      favoriteIds: favoriteIds ?? this.favoriteIds,
+      isBuffering: isBuffering ?? this.isBuffering,
+      isSwitchingMode: isSwitchingMode ?? this.isSwitchingMode,
+      hasActiveStream: hasActiveStream ?? this.hasActiveStream,
+      videoQualityLabel: clearStreamMetadata
+          ? null
+          : (videoQualityLabel ?? this.videoQualityLabel),
+      audioBitrateKbps: clearStreamMetadata
+          ? null
+          : (audioBitrateKbps ?? this.audioBitrateKbps),
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is PlayerUiState &&
+        other.currentTrack == currentTrack &&
+        listEquals(other.queue, queue) &&
+        other.isPlaying == isPlaying &&
+        other.mode == mode &&
+        other.position == position &&
+        other.duration == duration &&
+        other.bufferedPosition == bufferedPosition &&
+        other.volume == volume &&
+        other.isMuted == isMuted &&
+        other.isShuffleEnabled == isShuffleEnabled &&
+        other.repeatMode == repeatMode &&
+        setEquals(other.favoriteIds, favoriteIds) &&
+        other.isBuffering == isBuffering &&
+        other.isSwitchingMode == isSwitchingMode &&
+        other.hasActiveStream == hasActiveStream &&
+        other.videoQualityLabel == videoQualityLabel &&
+        other.audioBitrateKbps == audioBitrateKbps &&
+        other.errorMessage == errorMessage;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        currentTrack,
+        Object.hashAll(queue),
+        isPlaying,
+        mode,
+        position,
+        duration,
+        bufferedPosition,
+        volume,
+        isMuted,
+        isShuffleEnabled,
+        repeatMode,
+        Object.hashAllUnordered(favoriteIds),
+        isBuffering,
+        isSwitchingMode,
+        hasActiveStream,
+        videoQualityLabel,
+        audioBitrateKbps,
+        errorMessage,
+      );
+}
+
+class PlayerUiNotifier extends Notifier<PlayerUiState> {
+  final math.Random _random = math.Random();
+  final List<StreamSubscription<dynamic>> _engineSubscriptions =
+      <StreamSubscription<dynamic>>[];
+  int _loadGeneration = 0;
+  ResolvedMediaStreams? _activeStreams;
+  Timer? _webPollTimer;
+  bool _webHandledCompleted = false;
+  DateTime? _webLoadStartedAt;
+
+  bool get _useWebYouTube => kIsWeb && WebYouTubeBridge.instance.isAvailable;
+
+  @override
+  PlayerUiState build() {
+    const List<DajovTrack> initialQueue = DajovFeaturedCatalog.showcase;
+    final DajovTrack initialTrack = initialQueue.first;
+
+    final DajovMediaEngine? engine = ref.watch(mediaEngineProvider);
+    final DajovAudioHandler? audioHandler = ref.watch(audioHandlerProvider);
+
+    _bindEngine(engine, audioHandler);
+    _bindWebYouTubePoller();
+
+    ref.onDispose(() {
+      _webPollTimer?.cancel();
+      _webPollTimer = null;
+      for (final StreamSubscription<dynamic> sub in _engineSubscriptions) {
+        unawaited(sub.cancel());
+      }
+      _engineSubscriptions.clear();
+    });
+
+    return PlayerUiState(
+      currentTrack: initialTrack,
+      queue: initialQueue,
+      isPlaying: false,
+      mode: PlaybackMode.audio,
+      position: Duration.zero,
+      duration: initialTrack.duration,
+      bufferedPosition: Duration.zero,
+      volume: 0.85,
+      isMuted: false,
+      isShuffleEnabled: false,
+      repeatMode: PlaybackRepeatMode.all,
+      favoriteIds: <String>{initialTrack.id, initialQueue[2].id},
+    );
+  }
+
+  void _bindEngine(
+    DajovMediaEngine? engine,
+    DajovAudioHandler? audioHandler,
+  ) {
+    for (final StreamSubscription<dynamic> sub in _engineSubscriptions) {
+      unawaited(sub.cancel());
+    }
+    _engineSubscriptions.clear();
+
+    if (audioHandler != null) {
+      audioHandler.onSkipToNext = nextTrack;
+      audioHandler.onSkipToPrevious = previousTrack;
+    }
+
+    if (engine == null) return;
+
+    unawaited(engine.setVolume(0.85));
+
+    _engineSubscriptions.add(
+      engine.playingStream.listen((bool playing) {
+        if (!ref.mounted) return;
+        if (state.isPlaying != playing) {
+          state = state.copyWith(isPlaying: playing);
+        }
+      }),
+    );
+
+    _engineSubscriptions.add(
+      engine.positionStream.listen((Duration position) {
+        if (!ref.mounted || state.isSwitchingMode) return;
+        if ((position - state.position).abs().inMilliseconds >= 180 ||
+            position == Duration.zero) {
+          state = state.copyWith(position: position);
+        }
+      }),
+    );
+
+    _engineSubscriptions.add(
+      engine.durationStream.listen((Duration duration) {
+        if (!ref.mounted || duration <= Duration.zero) return;
+        if (state.duration != duration) {
+          state = state.copyWith(duration: duration);
+        }
+      }),
+    );
+
+    _engineSubscriptions.add(
+      engine.bufferStream.listen((Duration buffered) {
+        if (!ref.mounted) return;
+        if ((buffered - state.bufferedPosition).abs().inMilliseconds >= 500) {
+          state = state.copyWith(bufferedPosition: buffered);
+        }
+      }),
+    );
+
+    _engineSubscriptions.add(
+      engine.bufferingStream.listen((bool buffering) {
+        if (!ref.mounted) return;
+        if (state.isBuffering != buffering) {
+          state = state.copyWith(isBuffering: buffering);
+        }
+      }),
+    );
+
+    _engineSubscriptions.add(
+      engine.completedStream.listen((bool completed) {
+        if (!ref.mounted || !completed || state.isSwitchingMode) return;
+        unawaited(_handleTrackCompleted());
+      }),
+    );
+
+    _engineSubscriptions.add(
+      engine.errorStream.listen((String error) {
+        if (!ref.mounted || error.trim().isEmpty) return;
+        state = state.copyWith(
+          isBuffering: false,
+          isSwitchingMode: false,
+          errorMessage: 'Error del motor multimedia: $error',
+        );
+      }),
+    );
+  }
+
+  void _bindWebYouTubePoller() {
+    _webPollTimer?.cancel();
+    if (!_useWebYouTube) return;
+
+    _webPollTimer = Timer.periodic(
+      const Duration(milliseconds: 220),
+      (_) {
+        if (!ref.mounted || !state.hasActiveStream) return;
+        final WebYouTubeSnapshot snap = WebYouTubeBridge.instance.getSnapshot();
+        if (snap.videoId.isEmpty) return;
+
+        if (snap.hasError) {
+          final String msg = (snap.errorCode == 101 || snap.errorCode == 150)
+              ? 'El propietario restringió la reproducción incrustada en Web para "${state.currentTrack.title}".'
+              : 'Error al cargar video en Web (código ${snap.errorCode}).';
+          if (state.errorMessage != msg) {
+            state = state.copyWith(
+              isPlaying: false,
+              isBuffering: false,
+              errorMessage: msg,
+            );
+          }
+          return;
+        }
+
+        if (snap.isCompleted) {
+          if (!_webHandledCompleted) {
+            _webHandledCompleted = true;
+            unawaited(_handleTrackCompleted());
+          }
+          return;
+        }
+        _webHandledCompleted = false;
+
+        final Duration nextPos = Duration(milliseconds: snap.positionMs);
+        final Duration nextDur = snap.durationMs > 0
+            ? Duration(milliseconds: snap.durationMs)
+            : state.duration;
+        final bool nextPlaying = snap.isPlaying;
+        final int elapsedLoadMs = _webLoadStartedAt != null
+            ? DateTime.now().difference(_webLoadStartedAt!).inMilliseconds
+            : 0;
+        final bool withinStartupGrace =
+            _webLoadStartedAt != null && elapsedLoadMs < 4500;
+        final bool stalledAtZero = _webLoadStartedAt != null &&
+            elapsedLoadMs >= 8000 &&
+            snap.positionMs == 0 &&
+            !nextPlaying;
+        final bool nextBuffering = !stalledAtZero &&
+            (snap.isBuffering || (snap.state == -1 && withinStartupGrace));
+
+        if (nextPlaying || snap.state == 2 || snap.state == 5 || stalledAtZero) {
+          _webLoadStartedAt = null;
+        }
+
+        final bool changed = state.isPlaying != nextPlaying ||
+            state.isBuffering != nextBuffering ||
+            state.duration != nextDur ||
+            (nextPos - state.position).abs().inMilliseconds >= 180;
+
+        if (changed) {
+          state = state.copyWith(
+            isPlaying: nextPlaying,
+            isBuffering: nextBuffering,
+            position: nextPos,
+            duration: nextDur,
+            bufferedPosition: nextDur,
+            clearError: true,
+          );
+        }
+      },
+    );
+  }
+
+  Future<void> selectTrack(
+    DajovTrack track, {
+    List<DajovTrack>? queue,
+    PlaybackMode? preferredMode,
+  }) async {
+    final int generation = ++_loadGeneration;
+    final List<DajovTrack> nextQueue = _resolveNextQueue(track, queue);
+    final PlaybackMode targetMode = preferredMode ??
+        (!track.hasOfficialVideo && state.mode == PlaybackMode.video
+            ? PlaybackMode.audio
+            : state.mode);
+
+    _activeStreams = null;
+
+    state = state.copyWith(
+      currentTrack: track,
+      queue: nextQueue,
+      mode: targetMode,
+      position: Duration.zero,
+      duration: track.duration,
+      bufferedPosition: Duration.zero,
+      isPlaying: true,
+      isBuffering: ref.read(mediaEngineProvider) != null,
+      isSwitchingMode: false,
+      hasActiveStream: false,
+      clearError: true,
+      clearStreamMetadata: true,
+    );
+
+    unawaited(
+      ref.read(ambientPaletteProvider.notifier).updateFromArtworkUrl(
+            track.artworkUrl,
+            fallbackDominant: Color(track.dominantColorValue),
+            fallbackVibrant: Color(track.accentColorValue),
+          ),
+    );
+
+    ref.read(audioHandlerProvider)?.updateNowPlaying(track);
+    ref.read(albumsProvider.notifier).recordPlayedTrack(track);
+    _broadcastToListenRoomIfHost();
+
+    DajovTrack playableTrack = track;
+    if (!playableTrack.isStreamable &&
+        (_useWebYouTube || ref.read(mediaEngineProvider) != null)) {
+      state = state.copyWith(isBuffering: true);
+      try {
+        playableTrack = await ref
+            .read(mediaSourceRepositoryProvider)
+            .resolvePlayableTrack(track);
+        if (!ref.mounted || generation != _loadGeneration) return;
+        final List<DajovTrack> updatedQueue = nextQueue
+            .map((DajovTrack t) => t.id == track.id ? playableTrack : t)
+            .toList(growable: false);
+        state = state.copyWith(
+          currentTrack: playableTrack,
+          queue: List<DajovTrack>.unmodifiable(updatedQueue),
+        );
+      } catch (_) {
+        if (!ref.mounted || generation != _loadGeneration) return;
+        state = state.copyWith(
+          isPlaying: false,
+          isBuffering: false,
+          hasActiveStream: false,
+          errorMessage:
+              'No se encontró el audio/video de "${track.title}" para reproducir.',
+        );
+        return;
+      }
+    }
+
+    if (_useWebYouTube &&
+        playableTrack.videoId != null &&
+        playableTrack.videoId!.isNotEmpty) {
+      _webHandledCompleted = false;
+      _webLoadStartedAt = DateTime.now();
+      WebYouTubeBridge.instance.setVolume(state.isMuted ? 0.0 : state.volume);
+      WebYouTubeBridge.instance.loadVideo(
+        videoId: playableTrack.videoId!,
+        startSeconds: 0,
+        autoPlay: true,
+      );
+      state = state.copyWith(
+        hasActiveStream: true,
+        isBuffering: true,
+        isPlaying: true,
+        videoQualityLabel: '1080p HD',
+        audioBitrateKbps: 256,
+        clearError: true,
+      );
+      return;
+    }
+
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine == null) {
+      return;
+    }
+
+    try {
+      final ResolvedMediaStreams streams =
+          await _resolveTrackStreams(playableTrack);
+      if (!ref.mounted || generation != _loadGeneration) return;
+
+      _activeStreams = streams;
+      final PlaybackMode effectiveMode =
+          targetMode == PlaybackMode.video && !streams.hasVideoStream
+              ? PlaybackMode.audio
+              : targetMode;
+
+      await engine.loadStreams(
+        streams: streams,
+        mode: effectiveMode,
+        startPosition: Duration.zero,
+        autoPlay: true,
+      );
+
+      if (!ref.mounted || generation != _loadGeneration) return;
+
+      state = state.copyWith(
+        mode: effectiveMode,
+        isBuffering: false,
+        hasActiveStream: true,
+        videoQualityLabel: streams.videoQualityLabel,
+        audioBitrateKbps: streams.audioBitrateKbps,
+        clearError: true,
+      );
+    } catch (error) {
+      if (!ref.mounted || generation != _loadGeneration) return;
+      state = state.copyWith(
+        isPlaying: false,
+        isBuffering: false,
+        hasActiveStream: false,
+        errorMessage: 'No se pudo cargar el stream de "${track.title}".',
+      );
+    }
+  }
+
+  Future<void> togglePlayPause() async {
+    if (_useWebYouTube) {
+      if (!state.hasActiveStream) {
+        await selectTrack(state.currentTrack);
+        return;
+      }
+      if (state.isPlaying) {
+        WebYouTubeBridge.instance.pause();
+        state = state.copyWith(isPlaying: false, isBuffering: false);
+      } else {
+        _webLoadStartedAt = DateTime.now();
+        WebYouTubeBridge.instance.play();
+        state = state.copyWith(isPlaying: true);
+      }
+      _broadcastToListenRoomIfHost();
+      return;
+    }
+
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine == null) {
+      state = state.copyWith(isPlaying: !state.isPlaying);
+      _broadcastToListenRoomIfHost();
+      return;
+    }
+
+    if (!state.hasActiveStream) {
+      await selectTrack(state.currentTrack);
+      return;
+    }
+
+    if (state.isPlaying) {
+      await engine.pause();
+    } else {
+      await engine.play();
+    }
+    _broadcastToListenRoomIfHost(overridePlaying: !state.isPlaying);
+  }
+
+  /// Switch instantáneo Audio HD <-> Video HD manteniendo el mismo segundo exacto.
+  Future<void> togglePlaybackMode() async {
+    if (state.isSwitchingMode) return;
+    if (!state.currentTrack.hasOfficialVideo &&
+        state.mode == PlaybackMode.audio) {
+      return;
+    }
+
+    final PlaybackMode targetMode = state.mode == PlaybackMode.audio
+        ? PlaybackMode.video
+        : PlaybackMode.audio;
+
+    // En Web el IFrame persistente mantiene el stream activo: cambio instantáneo en 0 ms.
+    if (_useWebYouTube) {
+      if (!state.hasActiveStream) {
+        await selectTrack(state.currentTrack, preferredMode: targetMode);
+        return;
+      }
+      state = state.copyWith(
+        mode: targetMode,
+        isSwitchingMode: false,
+        videoQualityLabel: '1080p HD',
+        clearError: true,
+      );
+      _broadcastToListenRoomIfHost();
+      return;
+    }
+
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine == null) {
+      state = state.copyWith(mode: targetMode);
+      _broadcastToListenRoomIfHost();
+      return;
+    }
+
+    final int generation = _loadGeneration;
+    final Duration savedPosition =
+        engine.position > Duration.zero ? engine.position : state.position;
+    final bool wasPlaying = state.hasActiveStream ? engine.isPlaying : true;
+
+    state = state.copyWith(
+      mode: targetMode,
+      isSwitchingMode: true,
+      clearError: true,
+    );
+
+    try {
+      final ResolvedMediaStreams streams =
+          (_activeStreams != null && !_activeStreams!.isExpired)
+              ? _activeStreams!
+              : await _resolveTrackStreams(state.currentTrack);
+
+      if (!ref.mounted || generation != _loadGeneration) return;
+      _activeStreams = streams;
+
+      if (targetMode == PlaybackMode.video && !streams.hasVideoStream) {
+        state = state.copyWith(
+          mode: PlaybackMode.audio,
+          isSwitchingMode: false,
+          errorMessage: 'Esta pista no dispone de flujo de video HD.',
+        );
+        return;
+      }
+
+      await engine.switchModeSeamlessly(
+        streams: streams,
+        targetMode: targetMode,
+        fallbackPosition: savedPosition,
+        fallbackPlaying: wasPlaying,
+      );
+
+      if (!ref.mounted || generation != _loadGeneration) return;
+
+      state = state.copyWith(
+        mode: targetMode,
+        position: savedPosition,
+        isSwitchingMode: false,
+        hasActiveStream: true,
+        videoQualityLabel: streams.videoQualityLabel,
+        audioBitrateKbps: streams.audioBitrateKbps,
+      );
+      _broadcastToListenRoomIfHost();
+    } catch (_) {
+      if (!ref.mounted || generation != _loadGeneration) return;
+      state = state.copyWith(
+        mode: targetMode == PlaybackMode.video
+            ? PlaybackMode.audio
+            : PlaybackMode.video,
+        isSwitchingMode: false,
+        errorMessage: 'No se pudo cambiar entre Audio y Video en este momento.',
+      );
+    }
+  }
+
+  Future<void> retryCurrentTrack() async {
+    await selectTrack(state.currentTrack, preferredMode: state.mode);
+  }
+
+  void seekTo(Duration position) {
+    final int maxMs = state.effectiveDuration.inMilliseconds;
+    final int clampedMs =
+        maxMs > 0 ? position.inMilliseconds.clamp(0, maxMs) : 0;
+    final Duration target = Duration(milliseconds: clampedMs);
+    state = state.copyWith(position: target);
+
+    if (_useWebYouTube && state.hasActiveStream) {
+      WebYouTubeBridge.instance.seekTo(target.inMilliseconds / 1000.0);
+    }
+
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine != null && state.hasActiveStream) {
+      unawaited(engine.seek(target));
+    }
+    _broadcastToListenRoomIfHost();
+  }
+
+  void seekToFraction(double fraction) {
+    final double clamped = fraction.clamp(0.0, 1.0);
+    final int targetMs =
+        (state.effectiveDuration.inMilliseconds * clamped).round();
+    seekTo(Duration(milliseconds: targetMs));
+  }
+
+  Future<void> nextTrack() async {
+    if (state.queue.isEmpty) return;
+    final int currentIndex = state.queue.indexWhere(
+      (DajovTrack t) => t.id == state.currentTrack.id,
+    );
+
+    final int nextIndex;
+    if (state.isShuffleEnabled && state.queue.length > 1) {
+      int candidate = _random.nextInt(state.queue.length);
+      if (candidate == currentIndex) {
+        candidate = (candidate + 1) % state.queue.length;
+      }
+      nextIndex = candidate;
+    } else {
+      nextIndex =
+          currentIndex < 0 ? 0 : (currentIndex + 1) % state.queue.length;
+    }
+
+    await selectTrack(state.queue[nextIndex]);
+  }
+
+  Future<void> previousTrack() async {
+    if (state.queue.isEmpty) return;
+    if (state.position.inSeconds > 4) {
+      seekTo(Duration.zero);
+      return;
+    }
+    final int currentIndex = state.queue.indexWhere(
+      (DajovTrack t) => t.id == state.currentTrack.id,
+    );
+    final int prevIndex =
+        currentIndex <= 0 ? state.queue.length - 1 : currentIndex - 1;
+    await selectTrack(state.queue[prevIndex]);
+  }
+
+  void setVolume(double value) {
+    final double clamped = value.clamp(0.0, 1.0);
+    state = state.copyWith(
+      volume: clamped,
+      isMuted: clamped == 0.0,
+    );
+    if (_useWebYouTube) {
+      WebYouTubeBridge.instance.setVolume(clamped);
+    }
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine != null) {
+      unawaited(engine.setVolume(clamped));
+    }
+  }
+
+  void toggleMute() {
+    final bool nextMuted = !state.isMuted;
+    state = state.copyWith(isMuted: nextMuted);
+    if (_useWebYouTube) {
+      WebYouTubeBridge.instance.setVolume(nextMuted ? 0.0 : state.volume);
+    }
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine != null) {
+      unawaited(engine.setVolume(nextMuted ? 0.0 : state.volume));
+    }
+  }
+
+  void toggleShuffle() {
+    state = state.copyWith(isShuffleEnabled: !state.isShuffleEnabled);
+  }
+
+  void cycleRepeatMode() {
+    final PlaybackRepeatMode next = switch (state.repeatMode) {
+      PlaybackRepeatMode.off => PlaybackRepeatMode.all,
+      PlaybackRepeatMode.all => PlaybackRepeatMode.one,
+      PlaybackRepeatMode.one => PlaybackRepeatMode.off,
+    };
+    state = state.copyWith(repeatMode: next);
+
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine != null) {
+      unawaited(engine.setLoopSingle(next == PlaybackRepeatMode.one));
+    }
+  }
+
+  void toggleFavorite(String trackId) {
+    final Set<String> updated = Set<String>.from(state.favoriteIds);
+    if (!updated.add(trackId)) {
+      updated.remove(trackId);
+    }
+    state = state.copyWith(favoriteIds: updated);
+
+    final AuthProfileState auth = ref.read(authProfileProvider);
+    if (auth.isSignedInToCloud) {
+      unawaited(
+        ref
+            .read(firestoreLibrarySyncProvider)
+            .saveFavorites(uid: auth.profile.uid, favoriteIds: updated)
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
+  void _broadcastToListenRoomIfHost({bool? overridePlaying}) {
+    final ListenTogetherState roomState = ref.read(listenTogetherProvider);
+    if (!roomState.isInRoom || !roomState.isHost) return;
+
+    unawaited(
+      ref.read(listenTogetherProvider.notifier).broadcastHostPlayback(
+            track: state.currentTrack,
+            isPlaying: overridePlaying ?? state.isPlaying,
+            position: state.position,
+            mode: state.mode,
+          ),
+    );
+  }
+
+  Future<void> _handleTrackCompleted() async {
+    switch (state.repeatMode) {
+      case PlaybackRepeatMode.one:
+        seekTo(Duration.zero);
+        if (_useWebYouTube) {
+          WebYouTubeBridge.instance.play();
+        } else {
+          await ref.read(mediaEngineProvider)?.play();
+        }
+      case PlaybackRepeatMode.all:
+        await nextTrack();
+      case PlaybackRepeatMode.off:
+        final int currentIndex = state.queue.indexWhere(
+          (DajovTrack t) => t.id == state.currentTrack.id,
+        );
+        final bool hasMore =
+            currentIndex >= 0 && currentIndex < state.queue.length - 1;
+        if (hasMore || state.isShuffleEnabled) {
+          await nextTrack();
+        } else {
+          state = state.copyWith(isPlaying: false, position: Duration.zero);
+        }
+    }
+  }
+
+  List<DajovTrack> _resolveNextQueue(
+    DajovTrack track,
+    List<DajovTrack>? providedQueue,
+  ) {
+    if (providedQueue != null && providedQueue.isNotEmpty) {
+      return List<DajovTrack>.unmodifiable(providedQueue);
+    }
+    final bool existsInCurrent =
+        state.queue.any((DajovTrack item) => item.id == track.id);
+    if (existsInCurrent) {
+      return state.queue;
+    }
+    return List<DajovTrack>.unmodifiable(<DajovTrack>[track, ...state.queue]);
+  }
+
+  Future<ResolvedMediaStreams> _resolveTrackStreams(DajovTrack track) async {
+    if (track.directAudioUrl != null && track.directAudioUrl!.isNotEmpty) {
+      return ResolvedMediaStreams(
+        videoId: track.videoId ?? track.id,
+        audioUrl: track.directAudioUrl!,
+        videoUrl: track.directVideoUrl,
+        isVideoMuxed: true,
+        videoQualityLabel: track.directVideoUrl != null ? 'HD' : null,
+        expiresAt: DateTime.now().add(const Duration(hours: 2)),
+      );
+    }
+
+    final String? videoId = track.videoId;
+    if (videoId == null || videoId.isEmpty) {
+      throw StateError('La pista ${track.title} no tiene un origen multimedia.');
+    }
+
+    final SearchSourceMode sourceMode = ref.read(
+      searchControllerProvider.select((SearchState s) => s.sourceMode),
+    );
+    final MediaSourceRepository repository =
+        ref.read(mediaSourceRepositoryProvider);
+
+    return repository.resolveStreams(
+      videoId,
+      preferredSource: sourceMode,
+    );
+  }
+}
+
+final NotifierProvider<PlayerUiNotifier, PlayerUiState> playerUiProvider =
+    NotifierProvider<PlayerUiNotifier, PlayerUiState>(
+  PlayerUiNotifier.new,
+);

@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "973118652726",
+    "firebase_url": "https://dajov-f86d5-default-rtdb.firebaseio.com",
+    "project_id": "dajov-f86d5",
+    "storage_bucket": "dajov-f86d5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:973118652726:android:9c868b3242c1a93d287397",
+        "android_client_info": {
+          "package_name": "com.dajov.dajov"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "973118652726-d76e7123su5a2611lkn6fmjqkcntscso.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAXF_oF1KUn9qWECAYYGCritd32ax87fGY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "973118652726-d76e7123su5a2611lkn6fmjqkcntscso.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
