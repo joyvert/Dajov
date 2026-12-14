@@ -32,11 +32,19 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file("dajov-release.p12")
+            storeType = "PKCS12"
+            storePassword = System.getenv("DAJOV_KEYSTORE_PASS") ?: "dajovrelease2026"
+            keyAlias = System.getenv("DAJOV_KEY_ALIAS") ?: "dajov"
+            keyPassword = System.getenv("DAJOV_KEY_PASS") ?: "dajovrelease2026"
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
