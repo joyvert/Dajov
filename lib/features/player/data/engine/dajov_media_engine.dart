@@ -77,7 +77,6 @@ class DajovMediaEngine {
           startPosition > Duration.zero ? startPosition : null;
 
       if (!useVideo) {
-        await _setExternalAudioFile(null);
         await _player.open(
           primaryAudioMedia,
           play: autoPlay,
@@ -88,7 +87,6 @@ class DajovMediaEngine {
       }
 
       if (streams.isVideoMuxed) {
-        await _setExternalAudioFile(null);
         await _player.open(
           Media(
             localVideoUrl!,
@@ -102,29 +100,11 @@ class DajovMediaEngine {
         return;
       }
 
-      // Flujo separado HD (Video-Only) + Audio HQ:
-      // Configurar `audio-files` ANTES de `open()` para que libmpv abra y
-      // sincronice ambos demuxers en paralelo sin bloqueo en estado pausado.
-      final bool attachedBeforeOpen = await _setExternalAudioFile(localAudioUrl);
-      if (attachedBeforeOpen) {
-        await _player.open(
-          Media(
-            localVideoUrl!,
-            start: effectiveStart,
-          ),
-          play: autoPlay,
-        );
-        await _waitForTrackReady(expectVideo: true);
-        await _player.setVideoTrack(VideoTrack.auto());
-        await _player.setAudioTrack(AudioTrack.auto());
-        return;
-      }
-
+      // Flujo separado HD (Video-Only) + Audio HQ sincronizados por libmpv:
+      // Abrir con `audio-add` (`AudioTrack.uri`) que nunca divide URLs por `:`
+      // en Android/Windows, y arrancar la reproducción de inmediato.
       await _player.open(
-        Media(
-          localVideoUrl!,
-          start: effectiveStart,
-        ),
+        Media(localVideoUrl!),
         play: false,
       );
       await _waitForTrackReady(expectVideo: true);
@@ -136,26 +116,13 @@ class DajovMediaEngine {
         ),
       );
 
-      if (startPosition > Duration.zero &&
-          (_player.state.position - startPosition).abs() >
-              const Duration(seconds: 2)) {
+      if (startPosition > Duration.zero) {
         await _player.seek(startPosition);
       }
       if (autoPlay) {
         await _player.play();
       }
     });
-  }
-
-  Future<bool> _setExternalAudioFile(String? audioUrl) async {
-    if (kIsWeb || _player.platform is! NativePlayer) return false;
-    try {
-      final dynamic native = _player.platform;
-      await native.setProperty('audio-files', audioUrl ?? '');
-      return true;
-    } catch (_) {
-      return false;
-    }
   }
 
   Future<void> _applyNativeHttpHeaders(Map<String, String>? headers) async {

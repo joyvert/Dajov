@@ -607,7 +607,8 @@ class _MediaViewportStage extends StatelessWidget {
                             ),
                           ),
                         ),
-                      if (playerState.isBusy)
+                      if (playerState.isSwitchingMode ||
+                          (playerState.isBuffering && !playerState.isPlaying))
                         ColoredBox(
                           color: DajovColors.canvas.withValues(alpha: 0.55),
                           child: Center(

@@ -386,7 +386,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                     ],
                   ] else ...<Widget>[
-                    // Desktop/Tablet: 6 accesos rápidos que llenan 100% del ancho superior
+                    // Desktop/Tablet: tarjeta de bienvenida animada + 6 accesos rápidos
+                    LavaWelcomeCard(
+                      compact: false,
+                      userName: userName,
+                      isRefreshing: recState.isRefreshing,
+                      onShuffleDiscover: () => unawaited(
+                        ref.read(homeRecommendationsProvider.notifier).refresh(),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
                     GridView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),

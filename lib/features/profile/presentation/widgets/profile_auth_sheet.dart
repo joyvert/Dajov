@@ -28,17 +28,21 @@ class AccountAvatarButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final DajovUserProfile profile = ref.watch(
-      authProfileProvider.select((AuthProfileState s) => s.profile),
-    );
+    final AuthProfileState authState = ref.watch(authProfileProvider);
+    final DajovUserProfile profile = authState.profile;
+    final bool isSignedIn = authState.isSignedInToCloud;
     final bool hasUpdate = ref.watch(
       appUpdateProvider.select((AppUpdateState s) => s.hasUpdate),
     );
 
     return Tooltip(
-      message: hasUpdate
-          ? '${profile.displayName} • Actualización disponible'
-          : '${profile.displayName} • Cuenta y opciones',
+      message: isSignedIn
+          ? (hasUpdate
+              ? '${profile.displayName} • Actualización disponible'
+              : '${profile.displayName} • Cuenta y opciones')
+          : (hasUpdate
+              ? 'Opciones • Actualización disponible'
+              : 'Opciones e iniciar sesión'),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -52,29 +56,41 @@ class AccountAvatarButton extends ConsumerWidget {
                 height: size,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: DajovColors.cyanGlowGradient,
+                  gradient: isSignedIn ? DajovColors.cyanGlowGradient : null,
+                  color: isSignedIn ? null : DajovColors.petrolElevated,
                   border: Border.all(
-                    color: DajovColors.textPrimary.withValues(alpha: 0.35),
+                    color: isSignedIn
+                        ? DajovColors.textPrimary.withValues(alpha: 0.35)
+                        : DajovColors.glassBorder,
                     width: 1.4,
                   ),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: DajovColors.cyan.withValues(alpha: 0.42),
-                      blurRadius: 14,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
+                  boxShadow: isSignedIn
+                      ? <BoxShadow>[
+                          BoxShadow(
+                            color: DajovColors.cyan.withValues(alpha: 0.42),
+                            blurRadius: 14,
+                            offset: const Offset(0, 3),
+                          ),
+                        ]
+                      : null,
                 ),
                 alignment: Alignment.center,
-                child: Text(
-                  profile.initials,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                child: isSignedIn
+                    ? Text(
+                        profile.initials,
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  color: DajovColors.textPrimary,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: size * 0.44,
+                                  height: 1,
+                                ),
+                      )
+                    : Icon(
+                        Icons.settings_rounded,
                         color: DajovColors.textPrimary,
-                        fontWeight: FontWeight.w800,
-                        fontSize: size * 0.44,
-                        height: 1,
+                        size: size * 0.54,
                       ),
-                ),
               ),
               if (hasUpdate)
                 Positioned(

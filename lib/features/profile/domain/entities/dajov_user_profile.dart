@@ -1,4 +1,3 @@
-import 'package:dajov/core/firebase/firebase_bootstrap.dart';
 import 'package:flutter/foundation.dart';
 
 @immutable
@@ -12,10 +11,10 @@ class DajovUserProfile {
   });
 
   static const DajovUserProfile localDefault = DajovUserProfile(
-    uid: 'local-joyver',
-    email: kDajovDefaultAccountEmail,
-    displayName: 'Joyver',
-    isAnonymous: false,
+    uid: 'local-guest',
+    email: '',
+    displayName: 'Invitado',
+    isAnonymous: true,
     isCloudConnected: false,
   );
 
