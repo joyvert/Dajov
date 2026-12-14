@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -49,6 +50,10 @@ Future<String> downloadAndInstall({
 
     final String exePath = Platform.resolvedExecutable;
     final String installDir = File(exePath).parent.path;
+    final String stagingDir =
+        '${workDir.path}${Platform.pathSeparator}staging';
+    final String logPath =
+        '${workDir.path}${Platform.pathSeparator}update.log';
     final String scriptPath =
         '${workDir.path}${Platform.pathSeparator}apply_update.ps1';
 
@@ -57,14 +62,60 @@ Future<String> downloadAndInstall({
     final String script = '''
 \$ErrorActionPreference = 'Stop'
 \$targetPid = $pid
-while (Get-Process -Id \$targetPid -ErrorAction SilentlyContinue) {
-  Start-Sleep -Milliseconds 300
+\$zipPath = '${psEscape(zipPath)}'
+\$stagingDir = '${psEscape(stagingDir)}'
+\$installDir = '${psEscape(installDir)}'
+\$exePath = '${psEscape(exePath)}'
+\$logPath = '${psEscape(logPath)}'
+
+try {
+  for (\$w = 0; \$w -lt 25; \$w++) {
+    if (-not (Get-Process -Id \$targetPid -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 250
+  }
+  if (Get-Process -Id \$targetPid -ErrorAction SilentlyContinue) {
+    Stop-Process -Id \$targetPid -Force -ErrorAction SilentlyContinue
+  }
+  Start-Sleep -Milliseconds 900
+
+  if (Test-Path \$stagingDir) {
+    Remove-Item -Path \$stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Expand-Archive -Path \$zipPath -DestinationPath \$stagingDir -Force
+
+  \$sourceRoot = \$stagingDir
+  \$innerExe = Get-ChildItem -Path \$stagingDir -Filter '*.exe' -File -Recurse | Select-Object -First 1
+  if (\$innerExe) {
+    \$sourceRoot = \$innerExe.DirectoryName
+  }
+
+  \$copied = \$false
+  for (\$attempt = 1; \$attempt -le 12; \$attempt++) {
+    try {
+      Copy-Item -Path (Join-Path \$sourceRoot '*') -Destination \$installDir -Recurse -Force
+      \$copied = \$true
+      break
+    } catch {
+      "Attempt \${attempt} failed: \$_" | Out-File -FilePath \$logPath -Append -Encoding utf8
+      Start-Sleep -Milliseconds 600
+    }
+  }
+
+  if (-not \$copied) {
+    throw 'No se pudieron copiar los archivos de actualización.'
+  }
+} catch {
+  "Update error: \$_" | Out-File -FilePath \$logPath -Append -Encoding utf8
+} finally {
+  if (Test-Path \$exePath) {
+    Start-Process -FilePath \$exePath -WorkingDirectory \$installDir
+  }
 }
-Expand-Archive -Path '${psEscape(zipPath)}' -DestinationPath '${psEscape(installDir)}' -Force
-Start-Process -FilePath '${psEscape(exePath)}'
 ''';
 
-    await File(scriptPath).writeAsString(script);
+    // Escribir con BOM UTF-8 para que Windows PowerShell 5.1 soporte tildes/espacios en rutas.
+    final List<int> bomUtf8 = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(script)];
+    await File(scriptPath).writeAsBytes(bomUtf8, flush: true);
 
     await Process.start(
       'powershell',
