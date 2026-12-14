@@ -1,9 +1,20 @@
 package com.dajov.dajov
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -12,9 +23,50 @@ import java.io.File
 
 class MainActivity : AudioServiceActivity() {
     private val updaterChannel = "com.dajov/updater"
+    private val backgroundChannelName = "com.dajov/background"
+    private var backgroundChannel: MethodChannel? = null
+
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var noisyReceiverRegistered = false
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                backgroundChannel?.invokeMethod("onAudioInterruption", "pause")
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                backgroundChannel?.invokeMethod("onAudioInterruption", "pause_transient")
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                backgroundChannel?.invokeMethod("onAudioInterruption", "duck")
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                backgroundChannel?.invokeMethod("onAudioInterruption", "gain")
+            }
+        }
+    }
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                backgroundChannel?.invokeMethod("onAudioInterruption", "pause")
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestNotificationPermissionIfNeeded()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannel)
             .setMethodCallHandler { call, result ->
                 if (call.method == "installApk") {
@@ -48,6 +100,142 @@ class MainActivity : AudioServiceActivity() {
                     result.notImplemented()
                 }
             }
+
+        val bgChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, backgroundChannelName)
+        backgroundChannel = bgChannel
+        bgChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "moveToBackground" -> {
+                    val moved = moveTaskToBack(true)
+                    result.success(moved)
+                }
+                "requestNotificationPermission" -> {
+                    requestNotificationPermissionIfNeeded()
+                    result.success(true)
+                }
+                "setPlaybackActive" -> {
+                    val active = call.argument<Boolean>("active") ?: false
+                    if (active) {
+                        acquirePlaybackLocksAndFocus()
+                    } else {
+                        releasePlaybackLocksAndFocus()
+                    }
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val permission = "android.permission.POST_NOTIFICATIONS"
+            if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(permission), 1001)
+            }
+        }
+    }
+
+    private fun acquirePlaybackLocksAndFocus() {
+        requestNotificationPermissionIfNeeded()
+        try {
+            val manager = audioManager ?: (applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager).also {
+                audioManager = it
+            }
+            if (!hasAudioFocus) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                    val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setAcceptsDelayedFocusGain(true)
+                        .setOnAudioFocusChangeListener(focusChangeListener)
+                        .build()
+                        .also { audioFocusRequest = it }
+                    val res = manager.requestAudioFocus(req)
+                    hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val res = manager.requestAudioFocus(
+                        focusChangeListener,
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN
+                    )
+                    hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            if (!noisyReceiverRegistered) {
+                applicationContext.registerReceiver(
+                    becomingNoisyReceiver,
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+                )
+                noisyReceiverRegistered = true
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            if (wifiLock == null) {
+                val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val lockMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wifiManager?.createWifiLock(lockMode, "Dajov:MediaPlaybackWifiLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releasePlaybackLocksAndFocus() {
+        try {
+            if (noisyReceiverRegistered) {
+                applicationContext.unregisterReceiver(becomingNoisyReceiver)
+                noisyReceiverRegistered = false
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            val manager = audioManager
+            if (manager != null && hasAudioFocus) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    audioFocusRequest?.let { manager.abandonAudioFocusRequest(it) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    manager.abandonAudioFocus(focusChangeListener)
+                }
+                hasAudioFocus = false
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations && !hasAudioFocus) {
+            releasePlaybackLocksAndFocus()
+        }
+        super.onDestroy()
     }
 
     private fun launchApkInstaller(apkFile: File): String {

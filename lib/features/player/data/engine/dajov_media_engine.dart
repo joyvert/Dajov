@@ -4,10 +4,11 @@ import 'package:dajov/features/player/data/engine/local_stream_proxy.dart';
 import 'package:dajov/features/player/domain/entities/playback_enums.dart';
 import 'package:dajov/features/search/domain/entities/search_models.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-class DajovMediaEngine {
+class DajovMediaEngine with WidgetsBindingObserver {
   DajovMediaEngine()
       : _player = Player(
           configuration: const PlayerConfiguration(
@@ -16,14 +17,23 @@ class DajovMediaEngine {
           ),
         ) {
     _videoController = VideoController(_player);
+    if (_isMobileNative) {
+      WidgetsBinding.instance.addObserver(this);
+    }
   }
 
   final Player _player;
   late final VideoController _videoController;
   bool _isDisposed = false;
+  bool _isInBackground = false;
   Future<void> _serialQueue = Future<void>.value();
   String? _loadedVideoId;
   bool _loadedHasVideo = false;
+
+  static bool get _isMobileNative =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   VideoController get videoController => _videoController;
 
@@ -47,6 +57,31 @@ class DajovMediaEngine {
   Stream<bool> get bufferingStream => _player.stream.buffering;
   Stream<bool> get completedStream => _player.stream.completed;
   Stream<String> get errorStream => _player.stream.error;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_isDisposed || !_isMobileNative) return;
+
+    final bool enteringBackground = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden;
+    if (enteringBackground && !_isInBackground) {
+      _isInBackground = true;
+      // Desactiva únicamente el decodificador de video mientras la pantalla está
+      // apagada o Dajov está en segundo plano para evitar bloqueos de SurfaceTexture
+      // y ahorrar batería, manteniendo el Audio HQ reproduciéndose sin corte (0 ms).
+      if (_loadedHasVideo) {
+        unawaited(_player.setVideoTrack(VideoTrack.no()));
+      }
+      return;
+    }
+
+    if (state == AppLifecycleState.resumed && _isInBackground) {
+      _isInBackground = false;
+      if (_loadedHasVideo) {
+        unawaited(_player.setVideoTrack(VideoTrack.auto()));
+      }
+    }
+  }
 
   Future<void> loadStreams({
     required ResolvedMediaStreams streams,
@@ -77,6 +112,8 @@ class DajovMediaEngine {
 
       final Duration? effectiveStart =
           startPosition > Duration.zero ? startPosition : null;
+      final VideoTrack initialVideoTrack =
+          _isInBackground ? VideoTrack.no() : VideoTrack.auto();
 
       // Siempre que exista videoclip oficial, precargar Video HD + Audio HQ juntos
       // desde el inicio para alternar Audio <-> Video al instante (0 ms) sin recargar.
@@ -91,7 +128,7 @@ class DajovMediaEngine {
               play: autoPlay,
             );
             await _waitForTrackReady(expectVideo: true);
-            await _player.setVideoTrack(VideoTrack.auto());
+            await _player.setVideoTrack(initialVideoTrack);
             await _player.setAudioTrack(AudioTrack.auto());
           } else {
             await _player.open(
@@ -99,7 +136,7 @@ class DajovMediaEngine {
               play: false,
             );
             await _waitForTrackReady(expectVideo: true);
-            await _player.setVideoTrack(VideoTrack.auto());
+            await _player.setVideoTrack(initialVideoTrack);
             await _player.setAudioTrack(
               AudioTrack.uri(
                 localAudioUrl,
@@ -256,6 +293,9 @@ class DajovMediaEngine {
   Future<void> dispose() async {
     if (_isDisposed) return;
     _isDisposed = true;
+    if (_isMobileNative) {
+      WidgetsBinding.instance.removeObserver(this);
+    }
     await _player.dispose();
     await LocalStreamProxy.instance.dispose();
   }

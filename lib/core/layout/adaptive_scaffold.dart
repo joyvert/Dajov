@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dajov/app/navigation/app_destination.dart';
 import 'package:dajov/app/navigation/navigation_provider.dart';
 import 'package:dajov/core/constants/app_breakpoints.dart';
@@ -9,7 +11,9 @@ import 'package:dajov/core/layout/widgets/expanded_player_sheet.dart';
 import 'package:dajov/core/layout/widgets/mobile_bottom_nav.dart';
 import 'package:dajov/core/layout/widgets/mobile_mini_player.dart';
 import 'package:dajov/core/layout/widgets/web_youtube_persistent_overlay.dart';
+import 'package:dajov/core/platform/android_background_bridge.dart';
 import 'package:dajov/core/theme/ambient_palette_provider.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -95,11 +99,19 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
       children: widget.pages,
     );
 
+    final bool isAndroidNative =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
     return PopScope(
-      canPop: !navState.isPlayerExpanded,
+      canPop: !navState.isPlayerExpanded && !isAndroidNative,
       onPopInvokedWithResult: (bool didPop, Object? result) {
-        if (!didPop && navState.isPlayerExpanded) {
+        if (didPop) return;
+        if (navState.isPlayerExpanded) {
           ref.read(navigationProvider.notifier).setPlayerExpanded(false);
+          return;
+        }
+        if (isAndroidNative) {
+          unawaited(AndroidBackgroundBridge.instance.moveToBackground());
         }
       },
       child: LayoutBuilder(

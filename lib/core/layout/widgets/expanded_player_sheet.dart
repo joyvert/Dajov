@@ -615,6 +615,7 @@ class _MediaViewportStage extends StatelessWidget {
                       controls: null,
                       fit: BoxFit.cover,
                       fill: DajovColors.canvas,
+                      pauseUponEnteringBackgroundMode: false,
                     ),
 
                   // Capa 2: Portada del álbum que se estira y se desvanece suavemente al pasar a Video
@@ -1009,6 +1010,7 @@ class _NativeVideoBackdrop extends StatelessWidget {
                       controls: null,
                       fit: BoxFit.cover,
                       fill: Colors.transparent,
+                      pauseUponEnteringBackgroundMode: false,
                     ),
                   ),
                 ),

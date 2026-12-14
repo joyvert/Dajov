@@ -543,6 +543,11 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       if (!ref.mounted || generation != _loadGeneration) return;
       _activeStreams = streams;
 
+      ref.read(audioHandlerProvider)?.updateNowPlaying(
+            playableTrack,
+            resolvedDuration: engine.duration,
+          );
+
       state = state.copyWith(
         mode: effectiveMode,
         isBuffering: false,
@@ -713,6 +718,11 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       if (!ref.mounted || generation != _loadGeneration) return;
       _activeStreams = streams;
 
+      ref.read(audioHandlerProvider)?.updateNowPlaying(
+            state.currentTrack,
+            resolvedDuration: engine.duration,
+          );
+
       state = state.copyWith(
         mode: targetMode,
         position: savedPosition,
@@ -752,7 +762,13 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
     final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
     if (engine != null && state.hasActiveStream) {
-      unawaited(engine.seek(target));
+      unawaited(
+        engine.seek(target).then((_) {
+          if (ref.mounted) {
+            ref.read(audioHandlerProvider)?.syncPlaybackState();
+          }
+        }),
+      );
     }
     _broadcastToListenRoomIfHost();
   }
