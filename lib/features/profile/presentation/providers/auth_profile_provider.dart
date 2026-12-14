@@ -459,15 +459,27 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       final String uid = state.profile.uid;
 
       // 1. Sincronizar favoritos de la cuenta del usuario en Firestore
-      final Set<String> remoteFavorites =
-          await syncService.fetchFavorites(uid);
-      final Set<String> localFavorites = ref.read(playerUiProvider).favoriteIds;
+      final CloudFavoritesSnapshot remoteFavorites =
+          await syncService.fetchFavoritesSnapshot(uid);
+      final PlayerUiState localPlayer = ref.read(playerUiProvider);
       final Set<String> mergedFavorites = <String>{
-        ...remoteFavorites,
-        ...localFavorites,
+        ...remoteFavorites.favoriteIds,
+        ...localPlayer.favoriteIds,
       };
-      ref.read(playerUiProvider.notifier).replaceFavorites(mergedFavorites);
-      await syncService.saveFavorites(uid: uid, favoriteIds: mergedFavorites);
+      final Map<String, dynamic> mergedTracksDynamic = <String, dynamic>{
+        ...remoteFavorites.tracksById,
+        ...localPlayer.favoriteTracksById,
+      };
+      ref.read(playerUiProvider.notifier).replaceFavorites(
+            mergedFavorites,
+            favoriteTracksById: mergedTracksDynamic.cast(),
+          );
+      final PlayerUiState resolvedPlayer = ref.read(playerUiProvider);
+      await syncService.saveFavorites(
+        uid: uid,
+        favoriteIds: resolvedPlayer.favoriteIds,
+        favoriteTracksById: resolvedPlayer.favoriteTracksById,
+      );
 
       // 2. Sincronizar álbumes y dedicatorias de la cuenta del usuario
       await ref.read(albumsProvider.notifier).syncWithCloudUser(uid);

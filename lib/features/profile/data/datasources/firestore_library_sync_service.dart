@@ -1,6 +1,17 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dajov/features/library/domain/entities/dajov_album.dart';
+import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
+
+class CloudFavoritesSnapshot {
+  const CloudFavoritesSnapshot({
+    required this.favoriteIds,
+    required this.tracksById,
+  });
+
+  final Set<String> favoriteIds;
+  final Map<String, DajovTrack> tracksById;
+}
 
 class FirestoreLibrarySyncService {
   FirestoreLibrarySyncService({FirebaseFirestore? firestore})
@@ -28,10 +39,17 @@ class FirestoreLibrarySyncService {
   Future<void> saveFavorites({
     required String uid,
     required Set<String> favoriteIds,
+    Map<String, DajovTrack> favoriteTracksById =
+        const <String, DajovTrack>{},
   }) async {
+    final List<Map<String, Object?>> serializedTracks = <Map<String, Object?>>[
+      for (final String id in favoriteIds)
+        if (favoriteTracksById[id] != null) favoriteTracksById[id]!.toJson(),
+    ];
     await _userDoc(uid).set(
       <String, Object?>{
         'favoriteTrackIds': favoriteIds.toList(growable: false),
+        'favoriteTracks': serializedTracks,
         'favoritesUpdatedAt': FieldValue.serverTimestamp(),
       },
       SetOptions(merge: true),
@@ -39,16 +57,44 @@ class FirestoreLibrarySyncService {
   }
 
   Future<Set<String>> fetchFavorites(String uid) async {
+    final CloudFavoritesSnapshot snap = await fetchFavoritesSnapshot(uid);
+    return snap.favoriteIds;
+  }
+
+  Future<CloudFavoritesSnapshot> fetchFavoritesSnapshot(String uid) async {
     final DocumentSnapshot<Map<String, dynamic>> snapshot =
         await _userDoc(uid).get();
     final Map<String, dynamic>? data = snapshot.data();
-    if (data == null) return const <String>{};
+    if (data == null) {
+      return const CloudFavoritesSnapshot(
+        favoriteIds: <String>{},
+        tracksById: <String, DajovTrack>{},
+      );
+    }
 
+    final Set<String> ids = <String>{};
     final Object? rawIds = data['favoriteTrackIds'];
     if (rawIds is List<dynamic>) {
-      return rawIds.whereType<String>().toSet();
+      ids.addAll(rawIds.whereType<String>());
     }
-    return const <String>{};
+
+    final Map<String, DajovTrack> tracksById = <String, DajovTrack>{};
+    final Object? rawTracks = data['favoriteTracks'];
+    if (rawTracks is List<dynamic>) {
+      for (final dynamic item in rawTracks) {
+        if (item is Map<String, dynamic>) {
+          final DajovTrack parsed = DajovTrack.fromJson(item);
+          if (ids.contains(parsed.id)) {
+            tracksById[parsed.id] = parsed;
+          }
+        }
+      }
+    }
+
+    return CloudFavoritesSnapshot(
+      favoriteIds: Set<String>.unmodifiable(ids),
+      tracksById: Map<String, DajovTrack>.unmodifiable(tracksById),
+    );
   }
 
   Future<void> upsertAlbum({

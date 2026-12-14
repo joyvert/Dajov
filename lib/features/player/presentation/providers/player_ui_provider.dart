@@ -35,6 +35,7 @@ class PlayerUiState {
     required this.isShuffleEnabled,
     required this.repeatMode,
     required this.favoriteIds,
+    this.favoriteTracksById = const <String, DajovTrack>{},
     this.isBuffering = false,
     this.isSwitchingMode = false,
     this.hasActiveStream = false,
@@ -55,6 +56,7 @@ class PlayerUiState {
   final bool isShuffleEnabled;
   final PlaybackRepeatMode repeatMode;
   final Set<String> favoriteIds;
+  final Map<String, DajovTrack> favoriteTracksById;
   final bool isBuffering;
   final bool isSwitchingMode;
   final bool hasActiveStream;
@@ -94,6 +96,7 @@ class PlayerUiState {
     bool? isShuffleEnabled,
     PlaybackRepeatMode? repeatMode,
     Set<String>? favoriteIds,
+    Map<String, DajovTrack>? favoriteTracksById,
     bool? isBuffering,
     bool? isSwitchingMode,
     bool? hasActiveStream,
@@ -116,6 +119,7 @@ class PlayerUiState {
       isShuffleEnabled: isShuffleEnabled ?? this.isShuffleEnabled,
       repeatMode: repeatMode ?? this.repeatMode,
       favoriteIds: favoriteIds ?? this.favoriteIds,
+      favoriteTracksById: favoriteTracksById ?? this.favoriteTracksById,
       isBuffering: isBuffering ?? this.isBuffering,
       isSwitchingMode: isSwitchingMode ?? this.isSwitchingMode,
       hasActiveStream: hasActiveStream ?? this.hasActiveStream,
@@ -145,6 +149,7 @@ class PlayerUiState {
         other.isShuffleEnabled == isShuffleEnabled &&
         other.repeatMode == repeatMode &&
         setEquals(other.favoriteIds, favoriteIds) &&
+        mapEquals(other.favoriteTracksById, favoriteTracksById) &&
         other.isBuffering == isBuffering &&
         other.isSwitchingMode == isSwitchingMode &&
         other.hasActiveStream == hasActiveStream &&
@@ -224,9 +229,25 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     );
   }
 
-  void replaceFavorites(Set<String> favorites) {
+  void replaceFavorites(
+    Set<String> favorites, {
+    Map<String, DajovTrack>? favoriteTracksById,
+  }) {
+    final Map<String, DajovTrack> nextMap = <String, DajovTrack>{};
+    if (favorites.isNotEmpty) {
+      for (final String id in favorites) {
+        final DajovTrack? candidate =
+            favoriteTracksById?[id] ??
+            state.favoriteTracksById[id] ??
+            _lookupKnownTrack(id);
+        if (candidate != null) {
+          nextMap[id] = candidate;
+        }
+      }
+    }
     state = state.copyWith(
       favoriteIds: Set<String>.unmodifiable(favorites),
+      favoriteTracksById: Map<String, DajovTrack>.unmodifiable(nextMap),
     );
   }
 
@@ -823,22 +844,66 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     }
   }
 
-  void toggleFavorite(String trackId) {
+  void toggleFavorite(String trackId, {DajovTrack? track}) {
     final Set<String> updated = Set<String>.from(state.favoriteIds);
-    if (!updated.add(trackId)) {
+    final Map<String, DajovTrack> updatedTracks =
+        Map<String, DajovTrack>.from(state.favoriteTracksById);
+
+    if (updated.add(trackId)) {
+      final DajovTrack? resolved = track ?? _lookupKnownTrack(trackId);
+      if (resolved != null) {
+        updatedTracks[trackId] = resolved;
+      }
+    } else {
       updated.remove(trackId);
+      updatedTracks.remove(trackId);
     }
-    state = state.copyWith(favoriteIds: updated);
+
+    state = state.copyWith(
+      favoriteIds: Set<String>.unmodifiable(updated),
+      favoriteTracksById: Map<String, DajovTrack>.unmodifiable(updatedTracks),
+    );
 
     final AuthProfileState auth = ref.read(authProfileProvider);
     if (auth.isSignedInToCloud) {
       unawaited(
         ref
             .read(firestoreLibrarySyncProvider)
-            .saveFavorites(uid: auth.profile.uid, favoriteIds: updated)
+            .saveFavorites(
+              uid: auth.profile.uid,
+              favoriteIds: updated,
+              favoriteTracksById: updatedTracks,
+            )
             .catchError((Object _) {}),
       );
     }
+  }
+
+  DajovTrack? _lookupKnownTrack(String trackId) {
+    if (state.currentTrack.id == trackId) return state.currentTrack;
+    for (final DajovTrack t in state.queue) {
+      if (t.id == trackId) return t;
+    }
+    final SearchState searchState = ref.read(searchControllerProvider);
+    for (final DajovTrack t in searchState.results) {
+      if (t.id == trackId) return t;
+    }
+    for (final DajovTrack t in searchState.trendingTracks) {
+      if (t.id == trackId) return t;
+    }
+    final AlbumsState albumsState = ref.read(albumsProvider);
+    for (final DajovTrack t in albumsState.recentTracks) {
+      if (t.id == trackId) return t;
+    }
+    for (final album in albumsState.allAlbums) {
+      for (final DajovTrack t in album.tracks) {
+        if (t.id == trackId) return t;
+      }
+    }
+    for (final DajovTrack t in DajovFeaturedCatalog.showcase) {
+      if (t.id == trackId) return t;
+    }
+    return null;
   }
 
   void _broadcastToListenRoomIfHost({bool? overridePlaying}) {

@@ -76,6 +76,50 @@ class DajovTrack {
     );
   }
 
+  Map<String, Object?> toJson() {
+    return <String, Object?>{
+      'id': id,
+      'title': title,
+      'artist': artist,
+      'album': album,
+      'genre': genre,
+      'durationMs': duration.inMilliseconds,
+      'videoId': videoId,
+      'artworkUrl': artworkUrl,
+      'directAudioUrl': directAudioUrl,
+      'directVideoUrl': directVideoUrl,
+      'hasOfficialVideo': hasOfficialVideo,
+      'dominantColorValue': dominantColorValue,
+      'accentColorValue': accentColorValue,
+      'hasDedication': hasDedication,
+      'dedicationPreview': dedicationPreview,
+    };
+  }
+
+  factory DajovTrack.fromJson(Map<String, dynamic> json) {
+    return DajovTrack(
+      id: (json['id'] as String?) ?? 'track',
+      title: (json['title'] as String?) ?? 'Sin título',
+      artist: (json['artist'] as String?) ?? 'Artista',
+      album: (json['album'] as String?) ?? 'Dajov',
+      genre: (json['genre'] as String?) ?? 'Pop',
+      duration: Duration(
+        milliseconds: (json['durationMs'] as num?)?.toInt() ?? 0,
+      ),
+      videoId: json['videoId'] as String?,
+      artworkUrl: json['artworkUrl'] as String?,
+      directAudioUrl: json['directAudioUrl'] as String?,
+      directVideoUrl: json['directVideoUrl'] as String?,
+      hasOfficialVideo: (json['hasOfficialVideo'] as bool?) ?? false,
+      dominantColorValue:
+          (json['dominantColorValue'] as num?)?.toInt() ?? 0xFF160C07,
+      accentColorValue:
+          (json['accentColorValue'] as num?)?.toInt() ?? 0xFFFF5E00,
+      hasDedication: (json['hasDedication'] as bool?) ?? false,
+      dedicationPreview: json['dedicationPreview'] as String?,
+    );
+  }
+
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;

@@ -387,6 +387,12 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                       child: _ProfileStatPill(
                         label: 'Álbumes',
                         value: '$albumsCount',
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          ref
+                              .read(navigationProvider.notifier)
+                              .openLibrarySection(LibrarySection.albums);
+                        },
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -394,6 +400,12 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                       child: _ProfileStatPill(
                         label: 'Favoritas',
                         value: '$favoritesCount',
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          ref
+                              .read(navigationProvider.notifier)
+                              .openLibrarySection(LibrarySection.favorites);
+                        },
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -401,6 +413,12 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                       child: _ProfileStatPill(
                         label: 'Dedicatorias',
                         value: '$dedicationsCount',
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          ref
+                              .read(navigationProvider.notifier)
+                              .openLibrarySection(LibrarySection.dedications);
+                        },
                       ),
                     ),
                   ],
@@ -585,40 +603,68 @@ class _ProfileStatPill extends StatelessWidget {
   const _ProfileStatPill({
     required this.label,
     required this.value,
+    required this.onTap,
   });
 
   final String label;
   final String value;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-      decoration: BoxDecoration(
+    return Tooltip(
+      message: 'Ver $label en Tu Biblioteca',
+      child: Material(
         color: DajovColors.petrol.withValues(alpha: 0.7),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: DajovColors.hairlineBorder),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            value,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: DajovColors.cyanBright,
-                  fontWeight: FontWeight.w800,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          splashColor: DajovColors.cyan.withValues(alpha: 0.18),
+          highlightColor: DajovColors.cyan.withValues(alpha: 0.1),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: DajovColors.glassBorder),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  value,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: DajovColors.cyanBright,
+                        fontWeight: FontWeight.w800,
+                      ),
                 ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: DajovColors.textSecondary,
+                const SizedBox(height: 2),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: DajovColors.textSecondary,
+                            ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 13,
+                      color: DajovColors.cyanBright,
+                    ),
+                  ],
                 ),
+              ],
+            ),
           ),
-        ],
+        ),
       ),
     );
   }
