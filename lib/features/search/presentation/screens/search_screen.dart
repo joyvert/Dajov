@@ -74,22 +74,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          'Buscador inteligente',
-                          style: Theme.of(context).textTheme.headlineMedium,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Catálogo musical global: artistas, álbumes, canciones y videoclips HD.',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ],
+                    child: Text(
+                      'Buscador inteligente',
+                      style: Theme.of(context).textTheme.headlineMedium,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -106,7 +96,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               TextField(
                 controller: _queryController,
                 focusNode: _focusNode,
@@ -151,18 +141,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     ],
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: SearchFilterType.values.map((SearchFilterType type) {
-                  return ChoiceChip(
-                    label: Text(type.label),
-                    selected: searchState.filter == type,
-                    onSelected: (_) => searchNotifier.setFilter(type),
-                  );
-                }).toList(growable: false),
               ),
               const SizedBox(height: 14),
               Expanded(
@@ -506,26 +484,24 @@ class _SearchResultTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onPlayAudio,
-      borderRadius: BorderRadius.circular(18),
-      child: DajovGlassContainer(
-        style: GlassStyle(
-          blurSigma: 14,
-          tintColor: isSelected
-              ? DajovColors.cyan.withValues(alpha: 0.14)
-              : DajovColors.glassFill,
-          borderColor:
-              isSelected ? DajovColors.cyan : DajovColors.hairlineBorder,
-          borderRadius: const BorderRadius.all(Radius.circular(18)),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        decoration: isSelected
+            ? BoxDecoration(
+                color: DajovColors.cyan.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              )
+            : null,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
         child: Row(
           children: <Widget>[
             TrackArtwork(
               track: track,
-              size: 54,
-              borderRadius: 12,
+              size: 64,
+              borderRadius: 6,
+              showBorder: false,
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -534,19 +510,21 @@ class _SearchResultTile extends StatelessWidget {
                     track.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontSize: 15.5,
                           color: isSelected
                               ? DajovColors.cyanBright
                               : DajovColors.textPrimary,
                           fontWeight: FontWeight.w700,
                         ),
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 4),
                   Text(
                     '${track.artist} • ${DurationFormatter.format(track.duration)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontSize: 13,
                           color: DajovColors.textSecondary,
                         ),
                   ),
@@ -559,7 +537,7 @@ class _SearchResultTile extends StatelessWidget {
                 onPressed: onPlayVideo,
                 icon: const Icon(
                   Icons.videocam_rounded,
-                  size: 20,
+                  size: 22,
                   color: DajovColors.cyan,
                 ),
               ),
@@ -570,7 +548,7 @@ class _SearchResultTile extends StatelessWidget {
               ),
               icon: const Icon(
                 Icons.playlist_add_rounded,
-                size: 20,
+                size: 22,
                 color: DajovColors.textSecondary,
               ),
             ),
@@ -581,6 +559,7 @@ class _SearchResultTile extends StatelessWidget {
                 isPlaying
                     ? Icons.equalizer_rounded
                     : Icons.play_arrow_rounded,
+                size: 24,
                 color: isSelected
                     ? DajovColors.cyanBright
                     : DajovColors.textPrimary,
