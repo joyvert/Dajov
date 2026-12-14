@@ -197,6 +197,169 @@ class InvidiousRemoteDatasource {
     );
   }
 
+  Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
+    final List<String> instances = await _getInstances();
+    Object? lastError;
+
+    for (final String baseUrl in instances) {
+      try {
+        final Response<dynamic> response = await _dio.get<dynamic>(
+          '$baseUrl/api/v1/videos/$videoId',
+          options: Options(receiveTimeout: const Duration(seconds: 9)),
+        );
+        if (response.data is! Map<String, dynamic>) continue;
+        final Map<String, dynamic> data =
+            response.data as Map<String, dynamic>;
+
+        final List<Map<String, dynamic>> adaptive =
+            _extractMapList(data['adaptiveFormats']);
+        final List<Map<String, dynamic>> muxed =
+            _extractMapList(data['formatStreams']);
+
+        final List<Map<String, dynamic>> audioPool = adaptive
+            .where((Map<String, dynamic> m) =>
+                ((m['type'] as String?) ?? '').startsWith('audio/'))
+            .toList()
+          ..sort(
+            (Map<String, dynamic> a, Map<String, dynamic> b) =>
+                _parseInt(b['bitrate']).compareTo(_parseInt(a['bitrate'])),
+          );
+
+        String? audioUrl;
+        int? audioBitrateKbps;
+        bool isVideoMuxed = false;
+
+        for (final Map<String, dynamic> item in audioPool) {
+          final String? resolved = _resolveUrl(baseUrl, item['url'] as String?);
+          if (resolved != null) {
+            audioUrl = resolved;
+            final int bps = _parseInt(item['bitrate']);
+            if (bps > 0) audioBitrateKbps = (bps / 1000).round();
+            break;
+          }
+        }
+
+        if (audioUrl == null) {
+          for (final Map<String, dynamic> item in muxed) {
+            final String? resolved =
+                _resolveUrl(baseUrl, item['url'] as String?);
+            if (resolved != null) {
+              audioUrl = resolved;
+              isVideoMuxed = true;
+              break;
+            }
+          }
+        }
+
+        if (audioUrl == null || audioUrl.isEmpty) continue;
+
+        final List<Map<String, dynamic>> videoPool = adaptive
+            .where((Map<String, dynamic> m) =>
+                ((m['type'] as String?) ?? '').startsWith('video/') &&
+                _extractHeight(m) <= 1080)
+            .toList()
+          ..sort((Map<String, dynamic> a, Map<String, dynamic> b) {
+            final int hDiff = _extractHeight(b).compareTo(_extractHeight(a));
+            if (hDiff != 0) return hDiff;
+            final int aMp4 =
+                ((a['type'] as String?) ?? '').contains('video/mp4') ? 1 : 0;
+            final int bMp4 =
+                ((b['type'] as String?) ?? '').contains('video/mp4') ? 1 : 0;
+            if (aMp4 != bMp4) return bMp4.compareTo(aMp4);
+            return _parseInt(b['bitrate']).compareTo(_parseInt(a['bitrate']));
+          });
+
+        String? videoUrl;
+        String? videoQualityLabel;
+
+        for (final Map<String, dynamic> item in videoPool) {
+          final String? resolved = _resolveUrl(baseUrl, item['url'] as String?);
+          if (resolved != null) {
+            videoUrl = resolved;
+            final String? q = item['qualityLabel'] as String?;
+            final int h = _extractHeight(item);
+            videoQualityLabel = (q != null && q.isNotEmpty)
+                ? q
+                : (h > 0 ? '${h}p' : 'HD');
+            isVideoMuxed = false;
+            break;
+          }
+        }
+
+        if (videoUrl == null && muxed.isNotEmpty) {
+          for (final Map<String, dynamic> item in muxed) {
+            final String? resolved =
+                _resolveUrl(baseUrl, item['url'] as String?);
+            if (resolved != null) {
+              videoUrl = resolved;
+              videoQualityLabel =
+                  (item['qualityLabel'] as String?) ?? '720p';
+              isVideoMuxed = true;
+              break;
+            }
+          }
+        }
+
+        return ResolvedMediaStreams(
+          videoId: videoId,
+          audioUrl: audioUrl,
+          videoUrl: videoUrl,
+          isVideoMuxed: isVideoMuxed,
+          audioBitrateKbps: audioBitrateKbps,
+          videoQualityLabel: videoQualityLabel,
+          expiresAt: DateTime.now().add(const Duration(minutes: 40)),
+        );
+      } catch (error) {
+        lastError = error;
+      }
+    }
+
+    throw StateError('Invidious no pudo resolver flujos ($videoId): $lastError');
+  }
+
+  static List<Map<String, dynamic>> _extractMapList(Object? raw) {
+    if (raw is! List<dynamic>) return <Map<String, dynamic>>[];
+    return raw.whereType<Map<String, dynamic>>().toList();
+  }
+
+  static String? _resolveUrl(String baseUrl, String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final String trimmed = raw.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    return trimmed.startsWith('/') ? '$baseUrl$trimmed' : '$baseUrl/$trimmed';
+  }
+
+  static int _parseInt(Object? raw) {
+    if (raw is num) return raw.toInt();
+    if (raw is String) return int.tryParse(raw.trim()) ?? 0;
+    return 0;
+  }
+
+  static int _extractHeight(Map<String, dynamic> item) {
+    final String? size = item['size'] as String?;
+    if (size != null && size.contains('x')) {
+      final int? h = int.tryParse(size.split('x').last.trim());
+      if (h != null && h > 0) return h;
+    }
+    final String? q = item['qualityLabel'] as String?;
+    if (q != null) {
+      final RegExpMatch? m = RegExp(r'(\d{3,4})p').firstMatch(q);
+      if (m != null) {
+        return int.tryParse(m.group(1)!) ?? 0;
+      }
+    }
+    final String? resolution = item['resolution'] as String?;
+    if (resolution != null) {
+      final RegExpMatch? m = RegExp(r'(\d{3,4})p').firstMatch(resolution);
+      if (m != null) {
+        return int.tryParse(m.group(1)!) ?? 0;
+      }
+    }
+    return 0;
+  }
+
   static String? extractYouTubeVideoId(String raw) {
     final String trimmed = raw.trim();
     if (RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(trimmed)) {

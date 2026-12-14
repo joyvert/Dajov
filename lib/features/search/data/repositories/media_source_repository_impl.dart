@@ -363,6 +363,12 @@ class MediaSourceRepositoryImpl implements MediaSourceRepository {
     String videoId,
     SearchSourceMode preferredSource,
   ) async {
+    try {
+      return await _invidious.resolveStreams(videoId);
+    } catch (_) {
+      // Continuar con extractor nativo / Piped.
+    }
+
     if (preferredSource == SearchSourceMode.pipedApi) {
       try {
         return await _piped.resolveStreams(videoId);
@@ -370,6 +376,7 @@ class MediaSourceRepositoryImpl implements MediaSourceRepository {
         return _youtube.resolveStreams(videoId);
       }
     }
+
     try {
       return await _youtube.resolveStreams(videoId);
     } catch (_) {

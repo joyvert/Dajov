@@ -51,11 +51,14 @@ class DajovMediaEngine {
       final Map<String, String>? headers =
           streams.httpHeaders.isEmpty ? null : streams.httpHeaders;
 
+      final Duration? effectiveStart =
+          startPosition > Duration.zero ? startPosition : null;
+
       if (!useVideo) {
         await _player.open(
           Media(
             streams.audioUrl,
-            start: startPosition,
+            start: effectiveStart,
             httpHeaders: headers,
           ),
           play: autoPlay,
@@ -68,7 +71,7 @@ class DajovMediaEngine {
         await _player.open(
           Media(
             streams.videoUrl!,
-            start: startPosition,
+            start: effectiveStart,
             httpHeaders: headers,
           ),
           play: autoPlay,
@@ -82,7 +85,7 @@ class DajovMediaEngine {
       await _player.open(
         Media(
           streams.videoUrl!,
-          start: startPosition,
+          start: effectiveStart,
           httpHeaders: headers,
         ),
         play: false,
