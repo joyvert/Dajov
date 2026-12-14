@@ -4,6 +4,7 @@ import 'package:dajov/app/navigation/app_destination.dart';
 import 'package:dajov/app/navigation/navigation_provider.dart';
 import 'package:dajov/core/theme/dajov_colors.dart';
 import 'package:dajov/core/theme/dajov_glass.dart';
+import 'package:dajov/core/update/app_update_provider.dart';
 import 'package:dajov/features/dedications/domain/entities/track_dedication.dart';
 import 'package:dajov/features/dedications/presentation/providers/dedications_provider.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
@@ -11,6 +12,7 @@ import 'package:dajov/features/player/presentation/providers/player_ui_provider.
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/search/presentation/providers/search_providers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -29,42 +31,75 @@ class AccountAvatarButton extends ConsumerWidget {
     final DajovUserProfile profile = ref.watch(
       authProfileProvider.select((AuthProfileState s) => s.profile),
     );
+    final bool hasUpdate = ref.watch(
+      appUpdateProvider.select((AppUpdateState s) => s.hasUpdate),
+    );
 
     return Tooltip(
-      message: '${profile.displayName} • Cuenta y opciones',
+      message: hasUpdate
+          ? '${profile.displayName} • Actualización disponible'
+          : '${profile.displayName} • Cuenta y opciones',
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: () => unawaited(showProfileAuthSheet(context)),
           customBorder: const CircleBorder(),
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: DajovColors.cyanGlowGradient,
-              border: Border.all(
-                color: DajovColors.textPrimary.withValues(alpha: 0.35),
-                width: 1.4,
-              ),
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: DajovColors.cyan.withValues(alpha: 0.42),
-                  blurRadius: 14,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              profile.initials,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: DajovColors.textPrimary,
-                    fontWeight: FontWeight.w800,
-                    fontSize: size * 0.44,
-                    height: 1,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: DajovColors.cyanGlowGradient,
+                  border: Border.all(
+                    color: DajovColors.textPrimary.withValues(alpha: 0.35),
+                    width: 1.4,
                   ),
-            ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: DajovColors.cyan.withValues(alpha: 0.42),
+                      blurRadius: 14,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  profile.initials,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: DajovColors.textPrimary,
+                        fontWeight: FontWeight.w800,
+                        fontSize: size * 0.44,
+                        height: 1,
+                      ),
+                ),
+              ),
+              if (hasUpdate)
+                Positioned(
+                  top: -1,
+                  right: -1,
+                  child: Container(
+                    width: 11,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: DajovColors.success,
+                      border: Border.all(
+                        color: DajovColors.canvas,
+                        width: 1.8,
+                      ),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: DajovColors.success.withValues(alpha: 0.65),
+                          blurRadius: 6,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),
@@ -206,6 +241,7 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
     final PlaybackMode currentMode = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.mode),
     );
+    final AppUpdateState updateState = ref.watch(appUpdateProvider);
 
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -427,6 +463,39 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                 ),
                 const SizedBox(height: 8),
                 _AccountOptionTile(
+                  icon: Icons.system_update_rounded,
+                  title: updateState.hasUpdate && updateState.latestRelease != null
+                      ? 'Actualizar a ${updateState.latestRelease!.tagName}'
+                      : 'Buscar actualizaciones',
+                  subtitle: updateState.hasUpdate
+                      ? 'Nueva versión lista • Toca para descargar e instalar'
+                      : 'Versión actual v$kDajovAppVersion • Comprobar nuevas versiones',
+                  trailing: updateState.hasUpdate
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: DajovColors.cyan,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            'NUEVA',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: DajovColors.textPrimary,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                          ),
+                        )
+                      : null,
+                  onTap: () => unawaited(showAppUpdateDialog(context)),
+                ),
+                const SizedBox(height: 8),
+                _AccountOptionTile(
                   icon: Icons.cleaning_services_rounded,
                   title: 'Limpiar historial de búsqueda',
                   subtitle: 'Elimina tus búsquedas recientes guardadas',
@@ -591,6 +660,239 @@ class _AccountOptionTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+Future<void> showAppUpdateDialog(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    builder: (BuildContext dialogContext) => const _AppUpdateDialog(),
+  );
+}
+
+class _AppUpdateDialog extends ConsumerStatefulWidget {
+  const _AppUpdateDialog();
+
+  @override
+  ConsumerState<_AppUpdateDialog> createState() => _AppUpdateDialogState();
+}
+
+class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final AppUpdateState current = ref.read(appUpdateProvider);
+      if (current.latestRelease == null && !current.isChecking) {
+        unawaited(ref.read(appUpdateProvider.notifier).checkForUpdates());
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AppUpdateState state = ref.watch(appUpdateProvider);
+    final AppUpdateNotifier notifier = ref.read(appUpdateProvider.notifier);
+    final AppReleaseInfo? release = state.latestRelease;
+
+    return AlertDialog(
+      title: Row(
+        children: <Widget>[
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: DajovColors.cyan.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(
+              Icons.system_update_rounded,
+              color: DajovColors.cyanBright,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(child: Text('Actualizaciones de Dajov')),
+        ],
+      ),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: DajovColors.petrol.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: DajovColors.hairlineBorder),
+              ),
+              child: Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.verified_rounded,
+                    color: DajovColors.cyanBright,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Versión instalada: v$kDajovAppVersion',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            if (state.isChecking)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Column(
+                  children: <Widget>[
+                    CircularProgressIndicator(color: DajovColors.cyan),
+                    SizedBox(height: 12),
+                    Text('Buscando nuevas versiones...'),
+                  ],
+                ),
+              )
+            else if (state.hasUpdate && release != null) ...<Widget>[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: DajovColors.cyan.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: DajovColors.cyan.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '${release.title} disponible',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            color: DajovColors.cyanBright,
+                            fontWeight: FontWeight.w800,
+                          ),
+                    ),
+                    if (release.notes.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 6),
+                      Text(
+                        release.notes,
+                        maxLines: 5,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: DajovColors.textSecondary,
+                            ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ] else if (release != null)
+              Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    color: DajovColors.success,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Ya tienes la versión más reciente (${release.tagName}).',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ),
+                ],
+              ),
+            if (state.isDownloading) ...<Widget>[
+              const SizedBox(height: 16),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: state.downloadProgress > 0
+                      ? state.downloadProgress
+                      : null,
+                  minHeight: 8,
+                  backgroundColor: DajovColors.petrol,
+                  color: DajovColors.cyan,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Descargando actualización: ${(state.downloadProgress * 100).round()} %',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: DajovColors.cyanBright,
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ],
+            if (state.statusMessage != null) ...<Widget>[
+              const SizedBox(height: 12),
+              Text(
+                state.statusMessage!,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: DajovColors.cyanBright,
+                    ),
+              ),
+            ],
+            if (state.errorMessage != null) ...<Widget>[
+              const SizedBox(height: 12),
+              Text(
+                state.errorMessage!,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: DajovColors.error,
+                    ),
+              ),
+            ],
+            if (kIsWeb) ...<Widget>[
+              const SizedBox(height: 12),
+              Text(
+                'En la versión Web las actualizaciones se aplican automáticamente al recargar la página (Ctrl + Shift + R).',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: DajovColors.textSecondary,
+                    ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: state.isDownloading
+              ? null
+              : () => Navigator.of(context).pop(),
+          child: const Text('Cerrar'),
+        ),
+        if (!state.isChecking && !state.isDownloading)
+          TextButton.icon(
+            onPressed: () => unawaited(notifier.checkForUpdates()),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Comprobar'),
+          ),
+        if (!kIsWeb &&
+            state.hasUpdate &&
+            release != null &&
+            release.downloadUrlForCurrentPlatform != null &&
+            !state.isDownloading)
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: DajovColors.cyan,
+              foregroundColor: DajovColors.textPrimary,
+            ),
+            onPressed: () => unawaited(notifier.downloadAndInstallUpdate()),
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: const Text('Descargar e instalar'),
+          ),
+      ],
     );
   }
 }

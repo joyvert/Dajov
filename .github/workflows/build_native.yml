@@ -6,6 +6,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+
 jobs:
   build-android:
     name: Build Android APK
@@ -68,3 +71,42 @@ jobs:
           name: Dajov-Windows-x64
           path: Dajov-Windows-x64.zip
           if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Dajov-Android-APK
+          path: release-assets
+
+      - name: Download Windows ZIP artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Dajov-Windows-x64
+          path: release-assets
+
+      - name: Prepare Release Assets & Tag
+        run: |
+          mv release-assets/app-release.apk release-assets/Dajov-Android.apk
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          echo "RELEASE_TAG=v${VERSION}" >> $GITHUB_ENV
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/Dajov-Android.apk release-assets/Dajov-Windows-x64.zip --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/Dajov-Android.apk release-assets/Dajov-Windows-x64.zip \
+              --title "Dajov $RELEASE_TAG" \
+              --notes "Actualización automática de Dajov para Android (.apk) y Windows (.exe)." \
+              --latest
+          fi
