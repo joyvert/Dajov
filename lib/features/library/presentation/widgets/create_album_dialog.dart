@@ -8,6 +8,7 @@ import 'package:dajov/features/library/domain/entities/dajov_album.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
+import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,7 +16,14 @@ import 'package:material_ui/material_ui.dart';
 Future<DajovAlbum?> showCreateAlbumDialog(
   BuildContext context, {
   DajovTrack? preselectedTrack,
-}) {
+}) async {
+  final bool allowed = await requireCloudSignIn(
+    context,
+    actionDescription:
+        'Inicia sesión para crear y guardar tus álbumes en tu cuenta.',
+  );
+  if (!allowed || !context.mounted) return null;
+
   return showDialog<DajovAlbum>(
     context: context,
     builder: (BuildContext dialogContext) {

@@ -11,6 +11,7 @@ import 'package:dajov/features/listen_together/presentation/providers/listen_tog
 import 'package:dajov/features/listen_together/presentation/widgets/floating_reactions_overlay.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
+import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:dajov/features/profile/presentation/widgets/profile_auth_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -164,14 +165,30 @@ class _RoomsScreenState extends ConsumerState<RoomsScreen> {
                     codeController: _roomCodeController,
                     isConnecting: roomState.isConnecting,
                     isCloud: roomState.isRealtimeCloud,
-                    onCreateRoom: () => unawaited(
-                      ref.read(listenTogetherProvider.notifier).createRoom(),
-                    ),
-                    onJoinRoom: () => unawaited(
-                      ref
-                          .read(listenTogetherProvider.notifier)
-                          .joinRoom(_roomCodeController.text),
-                    ),
+                    onCreateRoom: () => unawaited(() async {
+                      final bool allowed = await requireCloudSignIn(
+                        context,
+                        actionDescription:
+                            'Inicia sesión para crear una sala «Escuchar Juntos».',
+                      );
+                      if (allowed) {
+                        await ref
+                            .read(listenTogetherProvider.notifier)
+                            .createRoom();
+                      }
+                    }()),
+                    onJoinRoom: () => unawaited(() async {
+                      final bool allowed = await requireCloudSignIn(
+                        context,
+                        actionDescription:
+                            'Inicia sesión para unirte a una sala «Escuchar Juntos».',
+                      );
+                      if (allowed) {
+                        await ref
+                            .read(listenTogetherProvider.notifier)
+                            .joinRoom(_roomCodeController.text);
+                      }
+                    }()),
                   ),
               ],
             );

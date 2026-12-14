@@ -6,6 +6,7 @@ import 'package:dajov/core/theme/dajov_glass.dart';
 import 'package:dajov/features/dedications/domain/entities/track_dedication.dart';
 import 'package:dajov/features/dedications/presentation/providers/dedications_provider.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
+import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -31,7 +32,14 @@ Future<TrackDedication?> showDedicationEditorSheet(
   BuildContext context, {
   required DajovTrack track,
   TrackDedication? existing,
-}) {
+}) async {
+  final bool allowed = await requireCloudSignIn(
+    context,
+    actionDescription:
+        'Inicia sesión para guardar dedicatorias ocultas en tus canciones.',
+  );
+  if (!allowed || !context.mounted) return null;
+
   return showModalBottomSheet<TrackDedication>(
     context: context,
     isScrollControlled: true,

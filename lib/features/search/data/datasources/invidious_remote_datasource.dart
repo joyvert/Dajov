@@ -280,7 +280,13 @@ class InvidiousRemoteDatasource {
             final int bAvc =
                 ((b['type'] as String?) ?? '').contains('avc1') ? 1 : 0;
             if (aAvc != bAvc) return bAvc.compareTo(aAvc);
-            final int hDiff = _extractHeight(b).compareTo(_extractHeight(a));
+            // Priorizar 720p HD (<=720p) para apertura instantánea y fluida en .exe/.apk.
+            final int aH = _extractHeight(a);
+            final int bH = _extractHeight(b);
+            final int aPrefer720 = (aH > 0 && aH <= 720) ? 1 : 0;
+            final int bPrefer720 = (bH > 0 && bH <= 720) ? 1 : 0;
+            if (aPrefer720 != bPrefer720) return bPrefer720.compareTo(aPrefer720);
+            final int hDiff = bH.compareTo(aH);
             if (hDiff != 0) return hDiff;
             final int aMp4 =
                 ((a['type'] as String?) ?? '').contains('video/mp4') ? 1 : 0;

@@ -10,6 +10,7 @@ import 'package:dajov/features/dedications/presentation/widgets/dedication_sheet
 import 'package:dajov/features/library/presentation/widgets/add_to_album_dialog.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
+import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:dajov/features/share_cards/presentation/widgets/share_card_studio_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -124,9 +125,18 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
                       ? 'Quitar de favoritos'
                       : 'Añadir a favoritos',
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => ref
-                      .read(playerUiProvider.notifier)
-                      .toggleFavorite(track.id),
+                  onPressed: () => unawaited(() async {
+                    final bool allowed = await requireCloudSignIn(
+                      context,
+                      actionDescription:
+                          'Inicia sesión para guardar canciones en tus favoritas.',
+                    );
+                    if (allowed) {
+                      ref
+                          .read(playerUiProvider.notifier)
+                          .toggleFavorite(track.id);
+                    }
+                  }()),
                   icon: Icon(
                     playerState.isCurrentFavorite
                         ? Icons.favorite_rounded

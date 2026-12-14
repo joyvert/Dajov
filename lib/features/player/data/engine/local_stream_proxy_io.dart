@@ -22,7 +22,7 @@ class LocalStreamProxy {
 
   static final LocalStreamProxy instance = LocalStreamProxy._();
 
-  static const int _chunkSize = 512 * 1024;
+  static const int _chunkSize = 1024 * 1024;
   static const int _maxRegisteredEntries = 40;
 
   HttpServer? _server;

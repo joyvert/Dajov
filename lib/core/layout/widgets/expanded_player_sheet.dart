@@ -20,6 +20,7 @@ import 'package:dajov/features/lyrics/presentation/widgets/synced_lyrics_view.da
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_engine_providers.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
+import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:dajov/features/share_cards/presentation/widgets/share_card_studio_sheet.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -801,7 +802,16 @@ class _ExpandedControlsPanel extends StatelessWidget {
               ),
             ),
             IconButton(
-              onPressed: () => notifier.toggleFavorite(track.id),
+              onPressed: () => unawaited(() async {
+                final bool allowed = await requireCloudSignIn(
+                  context,
+                  actionDescription:
+                      'Inicia sesión para guardar canciones en tus favoritas.',
+                );
+                if (allowed) {
+                  notifier.toggleFavorite(track.id);
+                }
+              }()),
               icon: Icon(
                 playerState.isCurrentFavorite
                     ? Icons.favorite_rounded

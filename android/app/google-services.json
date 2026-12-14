@@ -15,6 +15,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "973118652726-3j1rps8seo1qu2jeasjtovo816b8m1d2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.dajov.dajov",
+            "certificate_hash": "6c7df49dbcafc7c6d500daa37a9c763aefd174e4"
+          }
+        },
+        {
           "client_id": "973118652726-d76e7123su5a2611lkn6fmjqkcntscso.apps.googleusercontent.com",
           "client_type": 3
         }
@@ -30,6 +38,13 @@
             {
               "client_id": "973118652726-d76e7123su5a2611lkn6fmjqkcntscso.apps.googleusercontent.com",
               "client_type": 3
+            },
+            {
+              "client_id": "973118652726-9he7f5q19ug4ju0a7m7ph9mrnb015isc.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.dajov.dajov"
+              }
             }
           ]
         }

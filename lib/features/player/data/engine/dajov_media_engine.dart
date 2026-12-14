@@ -77,6 +77,7 @@ class DajovMediaEngine {
           startPosition > Duration.zero ? startPosition : null;
 
       if (!useVideo) {
+        await _setExternalAudioFile(null);
         await _player.open(
           primaryAudioMedia,
           play: autoPlay,
@@ -87,6 +88,7 @@ class DajovMediaEngine {
       }
 
       if (streams.isVideoMuxed) {
+        await _setExternalAudioFile(null);
         await _player.open(
           Media(
             localVideoUrl!,
@@ -100,8 +102,24 @@ class DajovMediaEngine {
         return;
       }
 
-      // Flujo separado 1080p HD (Video-Only) + Audio HQ sincronizados por libmpv:
-      // esperar a que el demuxer primario cargue antes de ejecutar `audio-add`.
+      // Flujo separado HD (Video-Only) + Audio HQ:
+      // Configurar `audio-files` ANTES de `open()` para que libmpv abra y
+      // sincronice ambos demuxers en paralelo sin bloqueo en estado pausado.
+      final bool attachedBeforeOpen = await _setExternalAudioFile(localAudioUrl);
+      if (attachedBeforeOpen) {
+        await _player.open(
+          Media(
+            localVideoUrl!,
+            start: effectiveStart,
+          ),
+          play: autoPlay,
+        );
+        await _waitForTrackReady(expectVideo: true);
+        await _player.setVideoTrack(VideoTrack.auto());
+        await _player.setAudioTrack(AudioTrack.auto());
+        return;
+      }
+
       await _player.open(
         Media(
           localVideoUrl!,
@@ -127,6 +145,17 @@ class DajovMediaEngine {
         await _player.play();
       }
     });
+  }
+
+  Future<bool> _setExternalAudioFile(String? audioUrl) async {
+    if (kIsWeb || _player.platform is! NativePlayer) return false;
+    try {
+      final dynamic native = _player.platform;
+      await native.setProperty('audio-files', audioUrl ?? '');
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _applyNativeHttpHeaders(Map<String, String>? headers) async {

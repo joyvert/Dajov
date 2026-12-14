@@ -15,6 +15,7 @@ import 'package:dajov/features/library/presentation/widgets/album_detail_sheet.d
 import 'package:dajov/features/library/presentation/widgets/create_album_dialog.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
+import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -241,9 +242,18 @@ class LibraryScreen extends ConsumerWidget {
                             ),
                           ),
                           IconButton(
-                            onPressed: () => ref
-                                .read(playerUiProvider.notifier)
-                                .toggleFavorite(track.id),
+                            onPressed: () => unawaited(() async {
+                              final bool allowed = await requireCloudSignIn(
+                                context,
+                                actionDescription:
+                                    'Inicia sesión para gestionar tus canciones favoritas.',
+                              );
+                              if (allowed) {
+                                ref
+                                    .read(playerUiProvider.notifier)
+                                    .toggleFavorite(track.id);
+                              }
+                            }()),
                             icon: const Icon(
                               Icons.favorite_rounded,
                               color: DajovColors.cyan,

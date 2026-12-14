@@ -4,13 +4,21 @@ import 'package:dajov/features/library/presentation/providers/albums_provider.da
 import 'package:dajov/features/library/presentation/widgets/album_cover_card.dart';
 import 'package:dajov/features/library/presentation/widgets/create_album_dialog.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
+import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 Future<void> showAddToAlbumDialog(
   BuildContext context, {
   required DajovTrack track,
-}) {
+}) async {
+  final bool allowed = await requireCloudSignIn(
+    context,
+    actionDescription:
+        'Inicia sesión para guardar canciones en tus álbumes personales.',
+  );
+  if (!allowed || !context.mounted) return;
+
   return showDialog<void>(
     context: context,
     builder: (BuildContext dialogContext) {

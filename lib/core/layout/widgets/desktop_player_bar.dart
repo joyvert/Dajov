@@ -14,6 +14,7 @@ import 'package:dajov/features/dedications/presentation/widgets/dedication_sheet
 import 'package:dajov/features/library/presentation/widgets/add_to_album_dialog.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
+import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -46,7 +47,16 @@ class DesktopPlayerBar extends ConsumerWidget {
               track: track,
               dedication: dedication,
               isFavorite: isFavorite,
-              onToggleFavorite: () => notifier.toggleFavorite(track.id),
+              onToggleFavorite: () => unawaited(() async {
+                final bool allowed = await requireCloudSignIn(
+                  context,
+                  actionDescription:
+                      'Inicia sesión para guardar canciones en tus favoritas.',
+                );
+                if (allowed) {
+                  notifier.toggleFavorite(track.id);
+                }
+              }()),
               onOpenExpanded: () =>
                   ref.read(navigationProvider.notifier).setPlayerExpanded(true),
             ),
