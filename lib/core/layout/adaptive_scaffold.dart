@@ -41,6 +41,38 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
       vsync: this,
       duration: AppDurations.sheet,
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_ensureAndroidMediaNotificationPermission());
+    });
+  }
+
+  Future<void> _ensureAndroidMediaNotificationPermission() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    final bool alreadyEnabled =
+        await AndroidBackgroundBridge.instance.areNotificationsEnabled();
+    if (alreadyEnabled) return;
+
+    final bool granted =
+        await AndroidBackgroundBridge.instance.requestNotificationPermission();
+    if (granted || !mounted) return;
+
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 7),
+        behavior: SnackBarBehavior.floating,
+        content: const Text(
+          'Activa las notificaciones de Dajov para controlar la música desde la barra de notificaciones.',
+        ),
+        action: SnackBarAction(
+          label: 'Activar',
+          onPressed: () {
+            unawaited(
+              AndroidBackgroundBridge.instance.openNotificationSettings(),
+            );
+          },
+        ),
+      ),
+    );
   }
 
   @override

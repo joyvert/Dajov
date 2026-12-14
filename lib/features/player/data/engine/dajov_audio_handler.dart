@@ -8,12 +8,16 @@ import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:flutter/foundation.dart';
 
 class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
-  DajovAudioHandler({required DajovMediaEngine engine}) : _engine = engine {
+  DajovAudioHandler({
+    required DajovMediaEngine engine,
+    this.isNativeServiceConnected = false,
+  }) : _engine = engine {
     _bindEngineStreams();
     _bindAndroidAudioInterruptions();
   }
 
   final DajovMediaEngine _engine;
+  final bool isNativeServiceConnected;
   final List<StreamSubscription<dynamic>> _subscriptions =
       <StreamSubscription<dynamic>>[];
 
@@ -260,25 +264,33 @@ Future<DajovAudioHandler> initDajovAudioHandler(
     return DajovAudioHandler(engine: engine);
   }
 
-  try {
-    return await AudioService.init<DajovAudioHandler>(
-      builder: () => DajovAudioHandler(engine: engine),
-      config: const AudioServiceConfig(
-        androidNotificationChannelId: 'com.dajov.dajov.channel.playback',
-        androidNotificationChannelName: 'Reproductor Dajov',
-        androidNotificationChannelDescription:
-            'Reproducción en segundo plano y controles en barra de notificaciones',
-        androidNotificationIcon: 'drawable/ic_stat_dajov',
-        notificationColor: Color(0xFFFF5E00),
-        androidNotificationOngoing: false,
-        androidStopForegroundOnPause: false,
-        androidNotificationClickStartsActivity: true,
-        androidResumeOnClick: true,
-        artDownscaleWidth: 512,
-        artDownscaleHeight: 512,
-      ),
-    );
-  } catch (_) {
-    return DajovAudioHandler(engine: engine);
+  for (int attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await AudioService.init<DajovAudioHandler>(
+        builder: () => DajovAudioHandler(
+          engine: engine,
+          isNativeServiceConnected: true,
+        ),
+        config: const AudioServiceConfig(
+          androidNotificationChannelId: 'com.dajov.dajov.channel.playback',
+          androidNotificationChannelName: 'Reproductor Dajov',
+          androidNotificationChannelDescription:
+              'Reproducción en segundo plano y controles en barra de notificaciones',
+          androidNotificationIcon: 'drawable/ic_stat_dajov',
+          notificationColor: Color(0xFFFF5E00),
+          androidNotificationOngoing: false,
+          androidStopForegroundOnPause: false,
+          androidNotificationClickStartsActivity: true,
+          androidResumeOnClick: true,
+          artDownscaleWidth: 512,
+          artDownscaleHeight: 512,
+        ),
+      );
+    } catch (_) {
+      if (attempt == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+      }
+    }
   }
+  return DajovAudioHandler(engine: engine);
 }

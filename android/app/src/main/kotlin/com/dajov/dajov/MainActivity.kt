@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -111,6 +112,13 @@ class MainActivity : AudioServiceActivity() {
                 }
                 "requestNotificationPermission" -> {
                     requestNotificationPermissionIfNeeded()
+                    result.success(areNotificationsEnabled())
+                }
+                "areNotificationsEnabled" -> {
+                    result.success(areNotificationsEnabled())
+                }
+                "openNotificationSettings" -> {
+                    openNotificationSettings()
                     result.success(true)
                 }
                 "setPlaybackActive" -> {
@@ -125,6 +133,32 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun areNotificationsEnabled(): Boolean {
+        val enabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        if (!enabled) return false
+        if (Build.VERSION.SDK_INT >= 33) {
+            return ContextCompat.checkSelfPermission(
+                this,
+                "android.permission.POST_NOTIFICATIONS"
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+        return true
+    }
+
+    private fun openNotificationSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
     }
 
     private fun requestNotificationPermissionIfNeeded() {

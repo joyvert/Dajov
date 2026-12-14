@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dajov/app/navigation/app_destination.dart';
 import 'package:dajov/app/navigation/navigation_provider.dart';
+import 'package:dajov/core/platform/android_background_bridge.dart';
 import 'package:dajov/core/theme/dajov_colors.dart';
 import 'package:dajov/core/theme/dajov_glass.dart';
 import 'package:dajov/core/update/app_update_provider.dart';
@@ -550,6 +551,20 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   onTap: () => unawaited(showAppUpdateDialog(context)),
                 ),
                 const SizedBox(height: 8),
+                if (!kIsWeb &&
+                    defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
+                  _AccountOptionTile(
+                    icon: Icons.notifications_active_rounded,
+                    title: 'Reproductor en notificaciones',
+                    subtitle:
+                        'Permite controlar la música desde la barra superior',
+                    onTap: () => unawaited(
+                      AndroidBackgroundBridge.instance
+                          .openNotificationSettings(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 _AccountOptionTile(
                   icon: Icons.cleaning_services_rounded,
                   title: 'Limpiar historial de búsqueda',

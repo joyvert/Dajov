@@ -56,12 +56,34 @@ class AndroidBackgroundBridge {
     }
   }
 
-  Future<void> requestNotificationPermission() async {
+  Future<bool> requestNotificationPermission() async {
+    if (!_isAndroid) return true;
+    try {
+      final bool? enabled =
+          await _channel.invokeMethod<bool>('requestNotificationPermission');
+      return enabled ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> areNotificationsEnabled() async {
+    if (!_isAndroid) return true;
+    try {
+      final bool? enabled =
+          await _channel.invokeMethod<bool>('areNotificationsEnabled');
+      return enabled ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> openNotificationSettings() async {
     if (!_isAndroid) return;
     try {
-      await _channel.invokeMethod<bool>('requestNotificationPermission');
+      await _channel.invokeMethod<bool>('openNotificationSettings');
     } catch (_) {
-      // Ignorar en versiones anteriores a Android 13.
+      // Ignorar si no se pudo abrir configuración.
     }
   }
 }
