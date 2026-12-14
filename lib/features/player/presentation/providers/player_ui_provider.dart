@@ -608,6 +608,23 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       return;
     }
 
+    // Si el motor nativo ya tiene Video HD + Audio HQ precargados en segundo plano,
+    // el cambio entre Audio y Video es instantáneo (0 ms), sin recargar ni trabarse.
+    if (state.hasActiveStream &&
+        engine.hasLoadedVideoFor(state.currentTrack.videoId)) {
+      state = state.copyWith(
+        mode: targetMode,
+        isSwitchingMode: false,
+        videoQualityLabel:
+            _activeStreams?.videoQualityLabel ?? state.videoQualityLabel,
+        audioBitrateKbps:
+            _activeStreams?.audioBitrateKbps ?? state.audioBitrateKbps,
+        clearError: true,
+      );
+      _broadcastToListenRoomIfHost();
+      return;
+    }
+
     final int generation = _loadGeneration;
     final Duration savedPosition =
         engine.position > Duration.zero ? engine.position : state.position;

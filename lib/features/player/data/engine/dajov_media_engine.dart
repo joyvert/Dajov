@@ -22,8 +22,16 @@ class DajovMediaEngine {
   late final VideoController _videoController;
   bool _isDisposed = false;
   Future<void> _serialQueue = Future<void>.value();
+  String? _loadedVideoId;
+  bool _loadedHasVideo = false;
 
   VideoController get videoController => _videoController;
+
+  bool hasLoadedVideoFor(String? videoId) =>
+      videoId != null &&
+      videoId.isNotEmpty &&
+      _loadedVideoId == videoId &&
+      _loadedHasVideo;
 
   bool get isPlaying => _player.state.playing;
   bool get isBuffering => _player.state.buffering;
@@ -49,7 +57,6 @@ class DajovMediaEngine {
     return _enqueue(() async {
       if (_isDisposed) return;
 
-      final bool useVideo = mode == PlaybackMode.video && streams.hasVideoStream;
       final Map<String, String>? headers =
           streams.httpHeaders.isEmpty ? null : streams.httpHeaders;
 
@@ -68,60 +75,63 @@ class DajovMediaEngine {
             )
           : null;
 
-      final Media primaryAudioMedia = Media(
-        localAudioUrl,
-        start: startPosition > Duration.zero ? startPosition : null,
-      );
-
       final Duration? effectiveStart =
           startPosition > Duration.zero ? startPosition : null;
 
-      if (!useVideo) {
-        await _player.open(
-          primaryAudioMedia,
-          play: autoPlay,
-        );
-        await _waitForTrackReady(expectVideo: false);
-        await _player.setVideoTrack(VideoTrack.no());
-        return;
+      // Siempre que exista videoclip oficial, precargar Video HD + Audio HQ juntos
+      // desde el inicio para alternar Audio <-> Video al instante (0 ms) sin recargar.
+      if (localVideoUrl != null && localVideoUrl.isNotEmpty) {
+        try {
+          if (streams.isVideoMuxed) {
+            await _player.open(
+              Media(
+                localVideoUrl,
+                start: effectiveStart,
+              ),
+              play: autoPlay,
+            );
+            await _waitForTrackReady(expectVideo: true);
+            await _player.setVideoTrack(VideoTrack.auto());
+            await _player.setAudioTrack(AudioTrack.auto());
+          } else {
+            await _player.open(
+              Media(localVideoUrl),
+              play: false,
+            );
+            await _waitForTrackReady(expectVideo: true);
+            await _player.setVideoTrack(VideoTrack.auto());
+            await _player.setAudioTrack(
+              AudioTrack.uri(
+                localAudioUrl,
+                title: 'Dajov HQ Audio',
+              ),
+            );
+            if (startPosition > Duration.zero) {
+              await _player.seek(startPosition);
+            }
+            if (autoPlay) {
+              await _player.play();
+            }
+          }
+          _loadedVideoId = streams.videoId;
+          _loadedHasVideo = true;
+          return;
+        } catch (_) {
+          // Si el flujo de video fallara, caer limpiamente a Audio HQ para no detener la música.
+        }
       }
 
-      if (streams.isVideoMuxed) {
-        await _player.open(
-          Media(
-            localVideoUrl!,
-            start: effectiveStart,
-          ),
-          play: autoPlay,
-        );
-        await _waitForTrackReady(expectVideo: true);
-        await _player.setVideoTrack(VideoTrack.auto());
-        await _player.setAudioTrack(AudioTrack.auto());
-        return;
-      }
-
-      // Flujo separado HD (Video-Only) + Audio HQ sincronizados por libmpv:
-      // Abrir con `audio-add` (`AudioTrack.uri`) que nunca divide URLs por `:`
-      // en Android/Windows, y arrancar la reproducción de inmediato.
       await _player.open(
-        Media(localVideoUrl!),
-        play: false,
-      );
-      await _waitForTrackReady(expectVideo: true);
-      await _player.setVideoTrack(VideoTrack.auto());
-      await _player.setAudioTrack(
-        AudioTrack.uri(
+        Media(
           localAudioUrl,
-          title: 'Dajov HQ Audio',
+          start: effectiveStart,
         ),
+        play: autoPlay,
       );
-
-      if (startPosition > Duration.zero) {
-        await _player.seek(startPosition);
-      }
-      if (autoPlay) {
-        await _player.play();
-      }
+      await _waitForTrackReady(expectVideo: false);
+      await _player.setVideoTrack(VideoTrack.no());
+      _loadedVideoId = streams.videoId;
+      _loadedHasVideo = false;
     });
   }
 
@@ -177,14 +187,18 @@ class DajovMediaEngine {
     }
   }
 
-  /// Alterna entre Audio HD y Video HD preservando exactamente el mismo instante
-  /// y estado de reproducción sin cortes bruscos.
+  /// Alterna entre Audio HD y Video HD en 0 ms si el video ya está precargado
+  /// en segundo plano, o recarga sin perder el segundo exacto si es necesario.
   Future<void> switchModeSeamlessly({
     required ResolvedMediaStreams streams,
     required PlaybackMode targetMode,
     Duration? fallbackPosition,
     bool? fallbackPlaying,
   }) {
+    if (hasLoadedVideoFor(streams.videoId)) {
+      return Future<void>.value();
+    }
+
     final Duration exactPosition =
         _player.state.position > Duration.zero
             ? _player.state.position

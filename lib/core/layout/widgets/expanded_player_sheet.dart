@@ -549,156 +549,169 @@ class _MediaViewportStage extends StatelessWidget {
     final DajovTrack track = playerState.currentTrack;
     final bool showVideoStage =
         playerState.mode == PlaybackMode.video && track.hasOfficialVideo;
+    final Color accent = Color(track.accentColorValue);
 
-    return AnimatedSwitcher(
-      duration: AppDurations.normal,
-      switchInCurve: AppDurations.curveStandard,
-      switchOutCurve: AppDurations.curveStandard,
-      child: showVideoStage
-          ? AspectRatio(
-              key: ValueKey<String>('video-${track.id}'),
-              aspectRatio: 16 / 9,
-              child: DajovGlassContainer.panel(
-                padding: EdgeInsets.zero,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      if (kIsWeb && playerState.hasActiveStream)
-                        const _WebVideoStageAnchor()
-                      else if (videoController != null &&
-                          playerState.hasActiveStream)
-                        Video(
-                          controller: videoController!,
-                          controls: null,
-                          fit: BoxFit.contain,
-                          fill: DajovColors.canvas,
-                        )
-                      else if (!playerState.isBusy)
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: <Color>[
-                                Color(track.dominantColorValue)
-                                    .withValues(alpha: 0.75),
-                                DajovColors.canvas,
-                              ],
-                            ),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final double maxW = box.maxWidth.isFinite ? box.maxWidth : 560.0;
+        final double maxH = box.maxHeight.isFinite ? box.maxHeight : 360.0;
+
+        // Tamaño cuadrado 1:1 para Audio HD
+        final double squareSize =
+            (box.biggest.shortestSide * 0.84).clamp(180.0, 340.0);
+
+        // Tamaño panorámico 16:9 que cabe en el área disponible para Video HD
+        double videoW = maxW;
+        double videoH = videoW * 9.0 / 16.0;
+        if (videoH > maxH) {
+          videoH = maxH;
+          videoW = videoH * 16.0 / 9.0;
+        }
+        videoW = videoW.clamp(220.0, maxW);
+        videoH = videoH.clamp(124.0, maxH);
+
+        final double targetW = showVideoStage ? videoW : squareSize;
+        final double targetH = showVideoStage ? videoH : squareSize;
+        final double targetRadius = showVideoStage ? 20.0 : 28.0;
+
+        return Center(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 420),
+            curve: Curves.easeInOutCubicEmphasized,
+            width: targetW,
+            height: targetH,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(targetRadius),
+              color: DajovColors.canvas,
+              border: Border.all(
+                color: showVideoStage
+                    ? DajovColors.glassBorder
+                    : accent.withValues(alpha: 0.42),
+                width: 1.2,
+              ),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: accent.withValues(alpha: showVideoStage ? 0.22 : 0.36),
+                  blurRadius: showVideoStage ? 28 : 34,
+                  spreadRadius: showVideoStage ? 0 : 2,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(targetRadius - 1),
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  // Capa 1: Reproductor de Video (siempre montado en nativo para switch 0 ms)
+                  if (kIsWeb && playerState.hasActiveStream && showVideoStage)
+                    const _WebVideoStageAnchor()
+                  else if (!kIsWeb &&
+                      videoController != null &&
+                      playerState.hasActiveStream &&
+                      track.hasOfficialVideo)
+                    Video(
+                      controller: videoController!,
+                      controls: null,
+                      fit: BoxFit.cover,
+                      fill: DajovColors.canvas,
+                    ),
+
+                  // Capa 2: Portada del álbum que se estira y se desvanece suavemente al pasar a Video
+                  IgnorePointer(
+                    ignoring: showVideoStage,
+                    child: AnimatedOpacity(
+                      opacity: showVideoStage ? 0.0 : 1.0,
+                      duration: const Duration(milliseconds: 280),
+                      curve: Curves.easeOutCubic,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          TrackArtwork(
+                            track: track,
+                            size: targetW > targetH ? targetW : targetH,
+                            borderRadius: 0,
+                            showBorder: false,
                           ),
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                const Icon(
-                                  Icons.play_circle_outline_rounded,
-                                  size: 56,
-                                  color: DajovColors.cyanBright,
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  'Pulsa reproducir para cargar Video HD',
-                                  style:
-                                      Theme.of(context).textTheme.titleSmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      if (playerState.isSwitchingMode ||
-                          (playerState.isBuffering && !playerState.isPlaying))
-                        ColoredBox(
-                          color: DajovColors.canvas.withValues(alpha: 0.55),
-                          child: Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                const SizedBox(
-                                  width: 34,
-                                  height: 34,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 3,
-                                    color: DajovColors.cyan,
+                          if (playerState.audioBitrateKbps != null &&
+                              playerState.audioBitrateKbps! > 0)
+                            Align(
+                              alignment: Alignment.bottomCenter,
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: DajovColors.petrolDark
+                                        .withValues(alpha: 0.86),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: DajovColors.glassBorder,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    'HQ AUDIO • ${playerState.audioBitrateKbps} kbps',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: DajovColors.cyanBright,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.6,
+                                        ),
                                   ),
                                 ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  playerState.isSwitchingMode
-                                      ? 'Sincronizando en ${DurationFormatter.format(playerState.position)}...'
-                                      : 'Cargando video HD...',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .labelMedium
-                                      ?.copyWith(
-                                        color: DajovColors.cyanBright,
-                                      ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            )
-          : TweenAnimationBuilder<double>(
-              key: ValueKey<String>('audio-${track.id}'),
-              tween: Tween<double>(begin: 0.94, end: 1.0),
-              duration: AppDurations.normal,
-              curve: AppDurations.curveStandard,
-              builder: (BuildContext context, double scale, Widget? child) {
-                return Transform.scale(scale: scale, child: child);
-              },
-              child: LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints box) {
-                  final double size =
-                      (box.biggest.shortestSide * 0.84).clamp(180.0, 340.0);
-                  return Stack(
-                    alignment: Alignment.center,
-                    children: <Widget>[
-                      TrackArtwork(
-                        track: track,
-                        size: size,
-                        borderRadius: 28,
-                        showAmbientGlow: true,
+                        ],
                       ),
-                      if (playerState.audioBitrateKbps != null &&
-                          playerState.audioBitrateKbps! > 0)
-                        Positioned(
-                          bottom: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
+                    ),
+                  ),
+
+                  // Capa 3: Indicador de carga solo si realmente está esperando stream
+                  if (playerState.isSwitchingMode ||
+                      (playerState.isBuffering && !playerState.isPlaying))
+                    ColoredBox(
+                      color: DajovColors.canvas.withValues(alpha: 0.55),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            const SizedBox(
+                              width: 34,
+                              height: 34,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 3,
+                                color: DajovColors.cyan,
+                              ),
                             ),
-                            decoration: BoxDecoration(
-                              color: DajovColors.petrolDark
-                                  .withValues(alpha: 0.86),
-                              borderRadius: BorderRadius.circular(10),
-                              border:
-                                  Border.all(color: DajovColors.glassBorder),
-                            ),
-                            child: Text(
-                              'HQ AUDIO • ${playerState.audioBitrateKbps} kbps',
+                            const SizedBox(height: 10),
+                            Text(
+                              playerState.isSwitchingMode
+                                  ? 'Sincronizando en ${DurationFormatter.format(playerState.position)}...'
+                                  : (showVideoStage
+                                      ? 'Cargando video HD...'
+                                      : 'Cargando audio HD...'),
                               style: Theme.of(context)
                                   .textTheme
-                                  .labelSmall
+                                  .labelMedium
                                   ?.copyWith(
                                     color: DajovColors.cyanBright,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.6,
                                   ),
                             ),
-                          ),
+                          ],
                         ),
-                    ],
-                  );
-                },
+                      ),
+                    ),
+                ],
               ),
             ),
+          ),
+        );
+      },
     );
   }
 }
