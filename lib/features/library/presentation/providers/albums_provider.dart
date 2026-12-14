@@ -82,17 +82,49 @@ class AlbumsNotifier extends Notifier<AlbumsState> {
   }
 
   Future<void> _hydrateUserAlbums() async {
-    final List<DajovAlbum> persisted =
-        await ref.read(albumsLocalStorageProvider).loadUserAlbums();
+    final AuthProfileState auth = ref.read(authProfileProvider);
+    if (!auth.isSignedInToCloud) {
+      state = state.copyWith(isLoaded: true);
+      return;
+    }
+    await syncWithCloudUser(auth.profile.uid);
+  }
+
+  Future<void> syncWithCloudUser(String uid) async {
+    final List<DajovAlbum> current = List<DajovAlbum>.from(state.userAlbums);
+    for (final DajovAlbum album in current) {
+      await ref
+          .read(firestoreLibrarySyncProvider)
+          .upsertAlbum(uid: uid, album: album)
+          .catchError((Object _) {});
+    }
+    try {
+      final List<DajovAlbum> remote = await ref
+          .read(firestoreLibrarySyncProvider)
+          .fetchUserAlbums(uid);
+      if (!ref.mounted) return;
+      final Set<String> seenIds = <String>{};
+      final List<DajovAlbum> merged = <DajovAlbum>[
+        for (final DajovAlbum a in current)
+          if (seenIds.add(a.id)) a,
+        for (final DajovAlbum a in remote)
+          if (seenIds.add(a.id)) a,
+      ];
+      state = state.copyWith(
+        userAlbums: List<DajovAlbum>.unmodifiable(merged),
+        isLoaded: true,
+      );
+      return;
+    } catch (_) {
+      // Conservar álbumes en memoria si falla red.
+    }
     if (!ref.mounted) return;
-    final Set<String> currentIds =
-        state.userAlbums.map((DajovAlbum a) => a.id).toSet();
-    final List<DajovAlbum> merged = <DajovAlbum>[
-      ...state.userAlbums,
-      ...persisted.where((DajovAlbum a) => !currentIds.contains(a.id)),
-    ];
+    state = state.copyWith(isLoaded: true);
+  }
+
+  void resetForGuest() {
     state = state.copyWith(
-      userAlbums: merged,
+      userAlbums: const <DajovAlbum>[],
       isLoaded: true,
     );
   }

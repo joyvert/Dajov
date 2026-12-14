@@ -220,7 +220,13 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       isMuted: false,
       isShuffleEnabled: false,
       repeatMode: PlaybackRepeatMode.all,
-      favoriteIds: <String>{initialTrack.id, initialQueue[2].id},
+      favoriteIds: const <String>{},
+    );
+  }
+
+  void replaceFavorites(Set<String> favorites) {
+    state = state.copyWith(
+      favoriteIds: Set<String>.unmodifiable(favorites),
     );
   }
 

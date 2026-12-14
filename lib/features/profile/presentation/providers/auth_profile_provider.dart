@@ -1,10 +1,11 @@
 import 'dart:async';
 
 import 'package:dajov/core/firebase/firebase_bootstrap.dart';
-import 'package:dajov/features/library/domain/entities/dajov_album.dart';
+import 'package:dajov/features/dedications/presentation/providers/dedications_provider.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/data/datasources/firestore_library_sync_service.dart';
+import 'package:dajov/features/profile/data/datasources/google_desktop_oauth.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -160,30 +161,19 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
   Future<void> signInWithGoogle() async {
     if (!state.isFirebaseConfigured) {
       state = state.copyWith(
-        statusMessage:
-            'Firebase no está activo en este entorno; usando perfil local.',
-        errorMessage: null,
-      );
-      return;
-    }
-
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
-      state = state.copyWith(
-        errorMessage:
-            'En Windows de escritorio inicia sesión con tu correo y contraseña o como invitado.',
+        errorMessage: 'Firebase no está configurado en este entorno.',
       );
       return;
     }
 
     state = state.copyWith(isAuthenticating: true, clearMessages: true);
     try {
-      final GoogleAuthProvider provider = GoogleAuthProvider()
-        ..setCustomParameters(
-          const <String, String>{'prompt': 'select_account'},
-        );
-
       final UserCredential credential;
       if (kIsWeb) {
+        final GoogleAuthProvider provider = GoogleAuthProvider()
+          ..setCustomParameters(
+            const <String, String>{'prompt': 'select_account'},
+          );
         try {
           credential = await FirebaseAuth.instance.signInWithPopup(provider);
         } on FirebaseAuthException catch (e) {
@@ -193,7 +183,29 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
           }
           rethrow;
         }
+      } else if (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.android) {
+        final ({String idToken, String? accessToken})? tokens =
+            await signInWithGoogleDesktop();
+        if (!ref.mounted) return;
+        if (tokens == null) {
+          state = state.copyWith(
+            isAuthenticating: false,
+            errorMessage:
+                'Se canceló o no se completó el inicio de sesión con Google.',
+          );
+          return;
+        }
+        final OAuthCredential oauthCred = GoogleAuthProvider.credential(
+          idToken: tokens.idToken,
+          accessToken: tokens.accessToken,
+        );
+        credential = await FirebaseAuth.instance.signInWithCredential(oauthCred);
       } else {
+        final GoogleAuthProvider provider = GoogleAuthProvider()
+          ..setCustomParameters(
+            const <String, String>{'prompt': 'select_account'},
+          );
         credential = await FirebaseAuth.instance.signInWithProvider(provider);
       }
 
@@ -396,6 +408,9 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       await FirebaseAuth.instance.signOut();
     }
     if (!ref.mounted) return;
+    ref.read(playerUiProvider.notifier).replaceFavorites(const <String>{});
+    ref.read(dedicationsProvider.notifier).resetForGuest();
+    ref.read(albumsProvider.notifier).resetForGuest();
     state = state.copyWith(
       profile: DajovUserProfile.localDefault,
       statusMessage: 'Sesión cerrada.',
@@ -443,21 +458,20 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
           ref.read(firestoreLibrarySyncProvider);
       final String uid = state.profile.uid;
 
-      // 1. Sincronizar favoritos (fusión local + nube)
-      final Set<String> localFavorites = ref.read(playerUiProvider).favoriteIds;
+      // 1. Sincronizar favoritos de la cuenta del usuario en Firestore
       final Set<String> remoteFavorites =
           await syncService.fetchFavorites(uid);
+      final Set<String> localFavorites = ref.read(playerUiProvider).favoriteIds;
       final Set<String> mergedFavorites = <String>{
-        ...localFavorites,
         ...remoteFavorites,
+        ...localFavorites,
       };
+      ref.read(playerUiProvider.notifier).replaceFavorites(mergedFavorites);
       await syncService.saveFavorites(uid: uid, favoriteIds: mergedFavorites);
 
-      // 2. Sincronizar álbumes propios con Firestore
-      final List<DajovAlbum> localAlbums = ref.read(albumsProvider).userAlbums;
-      for (final DajovAlbum album in localAlbums) {
-        await syncService.upsertAlbum(uid: uid, album: album);
-      }
+      // 2. Sincronizar álbumes y dedicatorias de la cuenta del usuario
+      await ref.read(albumsProvider.notifier).syncWithCloudUser(uid);
+      await ref.read(dedicationsProvider.notifier).reloadForUser(uid);
 
       if (!ref.mounted) return;
       state = state.copyWith(

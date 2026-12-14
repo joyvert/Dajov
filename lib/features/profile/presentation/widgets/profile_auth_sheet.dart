@@ -292,23 +292,42 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                       height: 52,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        gradient: DajovColors.cyanGlowGradient,
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: DajovColors.cyan.withValues(alpha: 0.4),
-                            blurRadius: 16,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
+                        gradient: authState.isSignedInToCloud
+                            ? DajovColors.cyanGlowGradient
+                            : null,
+                        color: authState.isSignedInToCloud
+                            ? null
+                            : DajovColors.petrolElevated,
+                        border: authState.isSignedInToCloud
+                            ? null
+                            : Border.all(color: DajovColors.glassBorder),
+                        boxShadow: authState.isSignedInToCloud
+                            ? <BoxShadow>[
+                                BoxShadow(
+                                  color: DajovColors.cyan.withValues(alpha: 0.4),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ]
+                            : null,
                       ),
                       alignment: Alignment.center,
-                      child: Text(
-                        authState.profile.initials,
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      child: authState.isSignedInToCloud
+                          ? Text(
+                              authState.profile.initials,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleLarge
+                                  ?.copyWith(
+                                    color: DajovColors.textPrimary,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                            )
+                          : const Icon(
+                              Icons.settings_rounded,
                               color: DajovColors.textPrimary,
-                              fontWeight: FontWeight.w800,
+                              size: 26,
                             ),
-                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -423,36 +442,38 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   ),
                 ],
                 const SizedBox(height: 18),
-                _AccountOptionTile(
-                  icon: Icons.edit_rounded,
-                  title: 'Cambiar nombre de usuario',
-                  subtitle: 'Visible en tu perfil y en salas compartidas',
-                  onTap: () => unawaited(
-                    _openEditUsernameDialog(authState.profile.displayName),
+                if (authState.isSignedInToCloud) ...<Widget>[
+                  _AccountOptionTile(
+                    icon: Icons.edit_rounded,
+                    title: 'Cambiar nombre de usuario',
+                    subtitle: 'Visible en tu perfil y en salas compartidas',
+                    onTap: () => unawaited(
+                      _openEditUsernameDialog(authState.profile.displayName),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                _AccountOptionTile(
-                  icon: Icons.cloud_sync_rounded,
-                  title: 'Sincronizar biblioteca en la nube',
-                  subtitle: authState.isSyncingCloud
-                      ? 'Sincronizando con Firebase Firestore...'
-                      : _formatSyncLabel(authState.lastSyncedAt),
-                  trailing: authState.isSyncingCloud
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: DajovColors.cyan,
-                          ),
-                        )
-                      : null,
-                  onTap: authState.isSyncingCloud
-                      ? null
-                      : () => unawaited(notifier.syncLibraryNow()),
-                ),
-                const SizedBox(height: 8),
+                  const SizedBox(height: 8),
+                  _AccountOptionTile(
+                    icon: Icons.cloud_sync_rounded,
+                    title: 'Sincronizar biblioteca en la nube',
+                    subtitle: authState.isSyncingCloud
+                        ? 'Sincronizando con Firebase Firestore...'
+                        : _formatSyncLabel(authState.lastSyncedAt),
+                    trailing: authState.isSyncingCloud
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: DajovColors.cyan,
+                            ),
+                          )
+                        : null,
+                    onTap: authState.isSyncingCloud
+                        ? null
+                        : () => unawaited(notifier.syncLibraryNow()),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 _AccountOptionTile(
                   icon: currentMode == PlaybackMode.video
                       ? Icons.videocam_rounded

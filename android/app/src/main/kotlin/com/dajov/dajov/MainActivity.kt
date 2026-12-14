@@ -29,6 +29,21 @@ class MainActivity : AudioServiceActivity() {
                     } catch (e: Exception) {
                         result.error("INSTALL_ERROR", e.message ?: "No se pudo abrir el instalador", null)
                     }
+                } else if (call.method == "openAuthUrl") {
+                    val url = call.argument<String>("url")
+                    if (url.isNullOrBlank()) {
+                        result.error("INVALID_URL", "URL inválida", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        result.success("opened")
+                    } catch (e: Exception) {
+                        result.error("OPEN_ERROR", e.message ?: "No se pudo abrir el navegador", null)
+                    }
                 } else {
                     result.notImplemented()
                 }

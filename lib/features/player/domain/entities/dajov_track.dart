@@ -133,8 +133,6 @@ abstract final class DajovFeaturedCatalog {
       hasOfficialVideo: true,
       dominantColorValue: 0xFF3A121D,
       accentColorValue: 0xFFFF5C7A,
-      hasDedication: true,
-      dedicationPreview: 'Para nuestras noches manejando por la ciudad.',
     ),
     // 1 — Urbano Latino
     DajovTrack(
@@ -163,8 +161,6 @@ abstract final class DajovFeaturedCatalog {
       hasOfficialVideo: true,
       dominantColorValue: 0xFF2E2212,
       accentColorValue: 0xFFFFC857,
-      hasDedication: true,
-      dedicationPreview: 'Imposible no subir el volumen con esta.',
     ),
     // 3 — Urbano Latino
     DajovTrack(
