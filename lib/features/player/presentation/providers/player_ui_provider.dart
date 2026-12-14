@@ -479,24 +479,42 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     }
 
     try {
-      final ResolvedMediaStreams streams =
-          await _resolveTrackStreams(playableTrack);
+      ResolvedMediaStreams streams = await _resolveTrackStreams(playableTrack);
       if (!ref.mounted || generation != _loadGeneration) return;
 
-      _activeStreams = streams;
-      final PlaybackMode effectiveMode =
+      PlaybackMode effectiveMode =
           targetMode == PlaybackMode.video && !streams.hasVideoStream
               ? PlaybackMode.audio
               : targetMode;
 
-      await engine.loadStreams(
-        streams: streams,
-        mode: effectiveMode,
-        startPosition: Duration.zero,
-        autoPlay: true,
-      );
+      try {
+        await engine.loadStreams(
+          streams: streams,
+          mode: effectiveMode,
+          startPosition: Duration.zero,
+          autoPlay: true,
+        );
+      } catch (_) {
+        if (!ref.mounted || generation != _loadGeneration) return;
+        streams = await _resolveTrackStreams(
+          playableTrack,
+          forceRefresh: true,
+        );
+        if (!ref.mounted || generation != _loadGeneration) return;
+        effectiveMode =
+            targetMode == PlaybackMode.video && !streams.hasVideoStream
+                ? PlaybackMode.audio
+                : targetMode;
+        await engine.loadStreams(
+          streams: streams,
+          mode: effectiveMode,
+          startPosition: Duration.zero,
+          autoPlay: true,
+        );
+      }
 
       if (!ref.mounted || generation != _loadGeneration) return;
+      _activeStreams = streams;
 
       state = state.copyWith(
         mode: effectiveMode,
@@ -602,13 +620,20 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     );
 
     try {
-      final ResolvedMediaStreams streams =
+      ResolvedMediaStreams streams =
           (_activeStreams != null && !_activeStreams!.isExpired)
               ? _activeStreams!
               : await _resolveTrackStreams(state.currentTrack);
 
       if (!ref.mounted || generation != _loadGeneration) return;
-      _activeStreams = streams;
+
+      if (targetMode == PlaybackMode.video && !streams.hasVideoStream) {
+        streams = await _resolveTrackStreams(
+          state.currentTrack,
+          forceRefresh: true,
+        );
+        if (!ref.mounted || generation != _loadGeneration) return;
+      }
 
       if (targetMode == PlaybackMode.video && !streams.hasVideoStream) {
         state = state.copyWith(
@@ -619,14 +644,30 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         return;
       }
 
-      await engine.switchModeSeamlessly(
-        streams: streams,
-        targetMode: targetMode,
-        fallbackPosition: savedPosition,
-        fallbackPlaying: wasPlaying,
-      );
+      try {
+        await engine.switchModeSeamlessly(
+          streams: streams,
+          targetMode: targetMode,
+          fallbackPosition: savedPosition,
+          fallbackPlaying: wasPlaying,
+        );
+      } catch (_) {
+        if (!ref.mounted || generation != _loadGeneration) return;
+        streams = await _resolveTrackStreams(
+          state.currentTrack,
+          forceRefresh: true,
+        );
+        if (!ref.mounted || generation != _loadGeneration) return;
+        await engine.switchModeSeamlessly(
+          streams: streams,
+          targetMode: targetMode,
+          fallbackPosition: savedPosition,
+          fallbackPlaying: wasPlaying,
+        );
+      }
 
       if (!ref.mounted || generation != _loadGeneration) return;
+      _activeStreams = streams;
 
       state = state.copyWith(
         mode: targetMode,
@@ -635,6 +676,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         hasActiveStream: true,
         videoQualityLabel: streams.videoQualityLabel,
         audioBitrateKbps: streams.audioBitrateKbps,
+        clearError: true,
       );
       _broadcastToListenRoomIfHost();
     } catch (_) {
@@ -830,7 +872,10 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     return List<DajovTrack>.unmodifiable(<DajovTrack>[track, ...state.queue]);
   }
 
-  Future<ResolvedMediaStreams> _resolveTrackStreams(DajovTrack track) async {
+  Future<ResolvedMediaStreams> _resolveTrackStreams(
+    DajovTrack track, {
+    bool forceRefresh = false,
+  }) async {
     if (track.directAudioUrl != null && track.directAudioUrl!.isNotEmpty) {
       return ResolvedMediaStreams(
         videoId: track.videoId ?? track.id,
@@ -856,6 +901,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     return repository.resolveStreams(
       videoId,
       preferredSource: sourceMode,
+      forceRefresh: forceRefresh,
     );
   }
 }

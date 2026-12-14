@@ -363,6 +363,14 @@ class MediaSourceRepositoryImpl implements MediaSourceRepository {
     String videoId,
     SearchSourceMode preferredSource,
   ) async {
+    if (!kIsWeb) {
+      try {
+        return await _ytMusic.resolveStreams(videoId);
+      } catch (_) {
+        // Continuar con proxy Invidious (?local=true) o extractor alternativo.
+      }
+    }
+
     try {
       return await _invidious.resolveStreams(videoId);
     } catch (_) {

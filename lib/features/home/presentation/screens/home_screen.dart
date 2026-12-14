@@ -78,6 +78,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  String _desktopGreeting(String rawName) {
+    final int hour = DateTime.now().hour;
+    final String salutation = hour < 12
+        ? '¡Buenos días'
+        : (hour < 19 ? '¡Bienvenido' : '¡Buenas noches');
+    final String clean = rawName.trim();
+    if (clean.isEmpty || clean.toLowerCase() == 'invitado') {
+      return '$salutation a Dajov!';
+    }
+    return '$salutation, ${clean.split(' ').first}!';
+  }
+
   @override
   Widget build(BuildContext context) {
     final AlbumsState albumsState = ref.watch(albumsProvider);
@@ -135,10 +147,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         final double cardWidth = isMobile ? 156 : 176;
         final double carouselHeight = cardWidth + 68;
 
-        // Grilla superior: siempre 6 elementos llenando 2 filas x 3 columnas completas en Desktop.
-        final int quickGridCols = constraints.maxWidth >= 820
+        // Grilla superior adaptable según el ancho real disponible de la columna central.
+        final int quickGridCols = constraints.maxWidth >= 860
             ? 3
-            : (constraints.maxWidth >= 460 ? 2 : 1);
+            : (constraints.maxWidth >= 500 ? 2 : 1);
         final int exploreTrackCols = constraints.maxWidth >= 1060
             ? 4
             : (constraints.maxWidth >= 760
@@ -216,16 +228,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                  ],
-
-                  // Filtros de géneros + botón Crear Álbum
-                  Row(
-                    children: <Widget>[
-                      Expanded(
+                    const SizedBox(height: 14),
+                    ClipRect(
+                      child: ShaderMask(
+                        shaderCallback: (Rect rect) {
+                          return const LinearGradient(
+                            begin: Alignment.centerLeft,
+                            end: Alignment.centerRight,
+                            colors: <Color>[
+                              Colors.white,
+                              Colors.white,
+                              Colors.transparent,
+                            ],
+                            stops: <double>[0.0, 0.92, 1.0],
+                          ).createShader(rect);
+                        },
+                        blendMode: BlendMode.dstIn,
                         child: SingleChildScrollView(
+                          clipBehavior: Clip.hardEdge,
                           scrollDirection: Axis.horizontal,
                           physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.only(right: 20),
                           child: Row(
                             children: _feedFilters.map((String label) {
                               return Padding(
@@ -240,17 +263,68 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ),
                         ),
                       ),
-                      if (!isMobile) ...<Widget>[
+                    ),
+                  ] else ...<Widget>[
+                    // Cabecera superior de Escritorio/Tablet separada de los filtros
+                    // para evitar cualquier recorte o superposición en ventanas medianas.
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                _desktopGreeting(userName),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineSmall
+                                    ?.copyWith(
+                                      color: DajovColors.textPrimary,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.3,
+                                    ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Audio de alta fidelidad y videoclips 1080p HD al instante',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: DajovColors.textSecondary,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
                         const SizedBox(width: 12),
                         _CreateAlbumPillButton(
-                          compact: false,
+                          compact: constraints.maxWidth < 640,
                           onPressed: _openCreateAlbum,
                         ),
                         const SizedBox(width: 10),
                         const AccountAvatarButton(size: 38),
                       ],
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 14),
+                    // Píldoras de género fluidas con Wrap: 100% visibles sin cortarse ni superponerse.
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _feedFilters.map((String label) {
+                        return _FilterPill(
+                          label: label,
+                          selected: _selectedFilter == label,
+                          onTap: () => _selectFilter(label),
+                        );
+                      }).toList(growable: false),
+                    ),
+                  ],
                   const SizedBox(height: 18),
 
                   if (isMobile) ...<Widget>[
@@ -550,7 +624,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _GenreBannerSpec(
       genre: 'Urbano',
       subtitle: 'Reggaetón y trap latino',
-      color: Color(0xFF28DAFA),
+      color: Color(0xFFFF5E00),
       icon: Icons.local_fire_department_rounded,
     ),
     _GenreBannerSpec(
@@ -592,7 +666,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _GenreBannerSpec(
       genre: 'Tus álbumes',
       subtitle: 'Tu colección personal',
-      color: Color(0xFF63E7FF),
+      color: Color(0xFFFF9248),
       icon: Icons.library_music_rounded,
     ),
   ];

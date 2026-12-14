@@ -304,8 +304,8 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 1,
       speedY: 1,
       phase: 0.0,
-      color: Color(0xFF257BFF),
-      highlightColor: Color(0xFF8CC2FF),
+      color: Color(0xFFFF5E00),
+      highlightColor: Color(0xFFFFB380),
     ),
     _LavaBlobSpec(
       baseX: 0.78,
@@ -316,8 +316,8 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 1,
       speedY: 2,
       phase: 1.4,
-      color: Color(0xFF1A56FF),
-      highlightColor: Color(0xFF7AA5FF),
+      color: Color(0xFFFF3D00),
+      highlightColor: Color(0xFFFF9166),
     ),
     _LavaBlobSpec(
       baseX: 0.52,
@@ -328,8 +328,8 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 2,
       speedY: 1,
       phase: 2.6,
-      color: Color(0xFF5B6BFF),
-      highlightColor: Color(0xFFA9B4FF),
+      color: Color(0xFFFF8800),
+      highlightColor: Color(0xFFFFD08A),
     ),
     _LavaBlobSpec(
       baseX: 0.88,
@@ -340,8 +340,8 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 1,
       speedY: 1,
       phase: 3.9,
-      color: Color(0xFF6C4DFF),
-      highlightColor: Color(0xFFB5A3FF),
+      color: Color(0xFFD93800),
+      highlightColor: Color(0xFFFF8A5B),
     ),
     _LavaBlobSpec(
       baseX: 0.36,
@@ -352,8 +352,8 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 2,
       speedY: 2,
       phase: 5.1,
-      color: Color(0xFF38A8FF),
-      highlightColor: Color(0xFFA6DBFF),
+      color: Color(0xFFFF6F00),
+      highlightColor: Color(0xFFFFC285),
     ),
     _LavaBlobSpec(
       baseX: 0.64,
@@ -364,8 +364,8 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 1,
       speedY: 2,
       phase: 0.7,
-      color: Color(0xFF257BFF),
-      highlightColor: Color(0xFF9AC8FF),
+      color: Color(0xFFFF4D00),
+      highlightColor: Color(0xFFFFA366),
     ),
   ];
 
@@ -377,9 +377,9 @@ class _LavaLampPainter extends CustomPainter {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[
-          Color(0xFF030408),
-          Color(0xFF070C1B),
-          Color(0xFF04060E),
+          Color(0xFF030304),
+          Color(0xFF120804),
+          Color(0xFF060506),
         ],
       ).createShader(bounds);
     canvas.drawRect(bounds, bgPaint);

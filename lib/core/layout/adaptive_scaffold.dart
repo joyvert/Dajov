@@ -123,10 +123,11 @@ class _AdaptiveScaffoldState extends ConsumerState<AdaptiveScaffold>
             );
           }
 
-          final bool isCompactSidebar =
-              mode == LayoutMode.tablet || navState.isSidebarCompact;
+          final bool isCompactSidebar = mode == LayoutMode.tablet ||
+              constraints.maxWidth < 1100 ||
+              navState.isSidebarCompact;
           final bool showNowPlayingPanel =
-              constraints.maxWidth >= 1220 && navState.isNowPlayingPanelOpen;
+              constraints.maxWidth >= 1260 && navState.isNowPlayingPanelOpen;
 
           return _DesktopShell(
             content: activeContent,

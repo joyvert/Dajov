@@ -14,8 +14,8 @@ class DajovAlbum {
     this.genre = 'Todos',
     this.description = '',
     this.coverUrl,
-    this.accentColorValue = 0xFF28DAFA,
-    this.dominantColorValue = 0xFF132B2E,
+    this.accentColorValue = 0xFFFF5E00,
+    this.dominantColorValue = 0xFF160C07,
     this.badgeLabel,
     this.createdAtMillis = 0,
   });
@@ -124,9 +124,9 @@ class DajovAlbum {
       tracks: parsedTracks,
       coverUrl: json['coverUrl'] as String?,
       accentColorValue:
-          (json['accentColorValue'] as num?)?.toInt() ?? 0xFF28DAFA,
+          (json['accentColorValue'] as num?)?.toInt() ?? 0xFFFF5E00,
       dominantColorValue:
-          (json['dominantColorValue'] as num?)?.toInt() ?? 0xFF132B2E,
+          (json['dominantColorValue'] as num?)?.toInt() ?? 0xFF160C07,
       badgeLabel: json['badgeLabel'] as String?,
       createdAtMillis: (json['createdAtMillis'] as num?)?.toInt() ?? 0,
     );
@@ -168,9 +168,9 @@ class DajovAlbum {
       directVideoUrl: json['directVideoUrl'] as String?,
       hasOfficialVideo: (json['hasOfficialVideo'] as bool?) ?? false,
       dominantColorValue:
-          (json['dominantColorValue'] as num?)?.toInt() ?? 0xFF132B2E,
+          (json['dominantColorValue'] as num?)?.toInt() ?? 0xFF160C07,
       accentColorValue:
-          (json['accentColorValue'] as num?)?.toInt() ?? 0xFF28DAFA,
+          (json['accentColorValue'] as num?)?.toInt() ?? 0xFFFF5E00,
       hasDedication: (json['hasDedication'] as bool?) ?? false,
       dedicationPreview: json['dedicationPreview'] as String?,
     );
@@ -224,7 +224,7 @@ abstract final class DajovCuratedAlbums {
       description: 'Los mayores éxitos del reggaetón y la escena urbana.',
       category: AlbumCategory.mix,
       badgeLabel: 'Mix Urbano',
-      accentColorValue: 0xFF28DAFA,
+      accentColorValue: 0xFFFF5E00,
       dominantColorValue: 0xFF102A36,
       tracks: <DajovTrack>[_t[1], _t[2], _t[3], _t[15], _t[21]],
     ),
@@ -308,8 +308,8 @@ abstract final class DajovCuratedAlbums {
       description: 'Atmósferas nocturnas en neón para concentrarte o viajar.',
       category: AlbumCategory.mix,
       badgeLabel: 'Mix Nocturno',
-      accentColorValue: 0xFF63E7FF,
-      dominantColorValue: 0xFF132B2E,
+      accentColorValue: 0xFFFF9248,
+      dominantColorValue: 0xFF160C07,
       tracks: <DajovTrack>[_t[18], _t[0], _t[5], _t[13]],
     ),
   ];
@@ -345,7 +345,7 @@ abstract final class DajovCuratedAlbums {
       genre: 'Rock',
       description: 'Riffs hipnóticos y rock indie contemporáneo.',
       category: AlbumCategory.recommended,
-      accentColorValue: 0xFF28DAFA,
+      accentColorValue: 0xFFFF5E00,
       dominantColorValue: 0xFF1A1F24,
       tracks: <DajovTrack>[_t[5], _t[17], _t[11], _t[23]],
     ),
@@ -368,7 +368,7 @@ abstract final class DajovCuratedAlbums {
       description: 'Electrónica melódica, disco futurista y house.',
       category: AlbumCategory.recommended,
       accentColorValue: 0xFF2CE5A7,
-      dominantColorValue: 0xFF132B2E,
+      dominantColorValue: 0xFF160C07,
       tracks: <DajovTrack>[_t[13], _t[9], _t[7], _t[25]],
     ),
     DajovAlbum(
@@ -400,7 +400,7 @@ abstract final class DajovCuratedAlbums {
       genre: 'Pop',
       description: 'Pop fresco, dance-pop y funk vibrante.',
       category: AlbumCategory.recommended,
-      accentColorValue: 0xFF63E7FF,
+      accentColorValue: 0xFFFF9248,
       dominantColorValue: 0xFF241738,
       tracks: <DajovTrack>[_t[4], _t[16], _t[10], _t[22]],
     ),

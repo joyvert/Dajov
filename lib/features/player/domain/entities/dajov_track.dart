@@ -14,8 +14,8 @@ class DajovTrack {
     this.directAudioUrl,
     this.directVideoUrl,
     this.hasOfficialVideo = false,
-    this.dominantColorValue = 0xFF132B2E,
-    this.accentColorValue = 0xFF28DAFA,
+    this.dominantColorValue = 0xFF160C07,
+    this.accentColorValue = 0xFFFF5E00,
     this.hasDedication = false,
     this.dedicationPreview,
   });
@@ -148,7 +148,7 @@ abstract final class DajovFeaturedCatalog {
       artworkUrl: 'https://i.ytimg.com/vi/TmKh7lAwnBI/hqdefault.jpg',
       hasOfficialVideo: true,
       dominantColorValue: 0xFF102A36,
-      accentColorValue: 0xFF28DAFA,
+      accentColorValue: 0xFFFF5E00,
     ),
     // 2 — Urbano Latino
     DajovTrack(
@@ -178,7 +178,7 @@ abstract final class DajovFeaturedCatalog {
       artworkUrl: 'https://i.ytimg.com/vi/ca48oMV59LU/hqdefault.jpg',
       hasOfficialVideo: true,
       dominantColorValue: 0xFF10313A,
-      accentColorValue: 0xFF63E7FF,
+      accentColorValue: 0xFFFF9248,
     ),
     // 4 — Pop Global
     DajovTrack(
@@ -206,7 +206,7 @@ abstract final class DajovFeaturedCatalog {
       artworkUrl: 'https://i.ytimg.com/vi/bpOSxM0rNPM/hqdefault.jpg',
       hasOfficialVideo: true,
       dominantColorValue: 0xFF1A1F24,
-      accentColorValue: 0xFF28DAFA,
+      accentColorValue: 0xFFFF5E00,
     ),
     // 6 — Hip-Hop
     DajovTrack(
@@ -233,8 +233,8 @@ abstract final class DajovFeaturedCatalog {
       duration: Duration(minutes: 3, seconds: 32),
       artworkUrl: 'https://i.ytimg.com/vi/60ItHLz5WEA/hqdefault.jpg',
       hasOfficialVideo: true,
-      dominantColorValue: 0xFF132B2E,
-      accentColorValue: 0xFF28DAFA,
+      dominantColorValue: 0xFF160C07,
+      accentColorValue: 0xFFFF5E00,
     ),
     // 8 — Bachata / Latino
     DajovTrack(
@@ -290,7 +290,7 @@ abstract final class DajovFeaturedCatalog {
       artworkUrl: 'https://i.ytimg.com/vi/RB-RcX5DS5A/hqdefault.jpg',
       hasOfficialVideo: true,
       dominantColorValue: 0xFF14242F,
-      accentColorValue: 0xFF63E7FF,
+      accentColorValue: 0xFFFF9248,
     ),
     // 12 — Hip-Hop
     DajovTrack(
@@ -360,7 +360,7 @@ abstract final class DajovFeaturedCatalog {
       artworkUrl: 'https://i.ytimg.com/vi/H5v3kku4y6Q/hqdefault.jpg',
       hasOfficialVideo: true,
       dominantColorValue: 0xFF152A36,
-      accentColorValue: 0xFF28DAFA,
+      accentColorValue: 0xFFFF5E00,
     ),
     // 17 — Rock / Alternativo
     DajovTrack(
@@ -402,7 +402,7 @@ abstract final class DajovFeaturedCatalog {
       artworkUrl: 'https://i.ytimg.com/vi/eVTXPUF4Oz4/hqdefault.jpg',
       hasOfficialVideo: true,
       dominantColorValue: 0xFF1E2228,
-      accentColorValue: 0xFF63E7FF,
+      accentColorValue: 0xFFFF9248,
     ),
     // 20 — Hip-Hop / Pop
     DajovTrack(
@@ -458,7 +458,7 @@ abstract final class DajovFeaturedCatalog {
       artworkUrl: 'https://i.ytimg.com/vi/7wtfhZwyrcc/hqdefault.jpg',
       hasOfficialVideo: true,
       dominantColorValue: 0xFF162733,
-      accentColorValue: 0xFF28DAFA,
+      accentColorValue: 0xFFFF5E00,
     ),
     // 24 — Clásicos Rock
     DajovTrack(
@@ -486,7 +486,7 @@ abstract final class DajovFeaturedCatalog {
       artworkUrl: 'https://i.ytimg.com/vi/n8X9_MgEdCg/hqdefault.jpg',
       hasOfficialVideo: true,
       dominantColorValue: 0xFF0E2C27,
-      accentColorValue: 0xFF28DAFA,
+      accentColorValue: 0xFFFF5E00,
     ),
     // 26 — Latino Pop
     DajovTrack(
@@ -514,7 +514,7 @@ abstract final class DajovFeaturedCatalog {
       artworkUrl: 'https://i.ytimg.com/vi/RgKAFK5djSk/hqdefault.jpg',
       hasOfficialVideo: true,
       dominantColorValue: 0xFF152536,
-      accentColorValue: 0xFF63E7FF,
+      accentColorValue: 0xFFFF9248,
     ),
   ];
 

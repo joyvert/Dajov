@@ -197,15 +197,28 @@ class InvidiousRemoteDatasource {
     );
   }
 
+  static const String _nativeBrowserUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
   Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
     final List<String> instances = await _getInstances();
     Object? lastError;
 
     for (final String baseUrl in instances) {
       try {
+        final Map<String, String> proxyHeaders = <String, String>{
+          'User-Agent': _nativeBrowserUserAgent,
+          'Referer': '$baseUrl/',
+        };
+
         final Response<dynamic> response = await _dio.get<dynamic>(
           '$baseUrl/api/v1/videos/$videoId',
-          options: Options(receiveTimeout: const Duration(seconds: 9)),
+          queryParameters: const <String, Object?>{'local': 'true'},
+          options: Options(
+            headers: proxyHeaders,
+            receiveTimeout: const Duration(seconds: 9),
+          ),
         );
         if (response.data is! Map<String, dynamic>) continue;
         final Map<String, dynamic> data =
@@ -220,17 +233,21 @@ class InvidiousRemoteDatasource {
             .where((Map<String, dynamic> m) =>
                 ((m['type'] as String?) ?? '').startsWith('audio/'))
             .toList()
-          ..sort(
-            (Map<String, dynamic> a, Map<String, dynamic> b) =>
-                _parseInt(b['bitrate']).compareTo(_parseInt(a['bitrate'])),
-          );
+          ..sort((Map<String, dynamic> a, Map<String, dynamic> b) {
+            final int aMp4 =
+                ((a['type'] as String?) ?? '').contains('audio/mp4') ? 1 : 0;
+            final int bMp4 =
+                ((b['type'] as String?) ?? '').contains('audio/mp4') ? 1 : 0;
+            if (aMp4 != bMp4) return bMp4.compareTo(aMp4);
+            return _parseInt(b['bitrate']).compareTo(_parseInt(a['bitrate']));
+          });
 
         String? audioUrl;
         int? audioBitrateKbps;
         bool isVideoMuxed = false;
 
         for (final Map<String, dynamic> item in audioPool) {
-          final String? resolved = _resolveUrl(baseUrl, item['url'] as String?);
+          final String? resolved = _resolveProxiedUrl(baseUrl, videoId, item);
           if (resolved != null) {
             audioUrl = resolved;
             final int bps = _parseInt(item['bitrate']);
@@ -241,8 +258,7 @@ class InvidiousRemoteDatasource {
 
         if (audioUrl == null) {
           for (final Map<String, dynamic> item in muxed) {
-            final String? resolved =
-                _resolveUrl(baseUrl, item['url'] as String?);
+            final String? resolved = _resolveProxiedUrl(baseUrl, videoId, item);
             if (resolved != null) {
               audioUrl = resolved;
               isVideoMuxed = true;
@@ -259,6 +275,11 @@ class InvidiousRemoteDatasource {
                 _extractHeight(m) <= 1080)
             .toList()
           ..sort((Map<String, dynamic> a, Map<String, dynamic> b) {
+            final int aAvc =
+                ((a['type'] as String?) ?? '').contains('avc1') ? 1 : 0;
+            final int bAvc =
+                ((b['type'] as String?) ?? '').contains('avc1') ? 1 : 0;
+            if (aAvc != bAvc) return bAvc.compareTo(aAvc);
             final int hDiff = _extractHeight(b).compareTo(_extractHeight(a));
             if (hDiff != 0) return hDiff;
             final int aMp4 =
@@ -273,7 +294,7 @@ class InvidiousRemoteDatasource {
         String? videoQualityLabel;
 
         for (final Map<String, dynamic> item in videoPool) {
-          final String? resolved = _resolveUrl(baseUrl, item['url'] as String?);
+          final String? resolved = _resolveProxiedUrl(baseUrl, videoId, item);
           if (resolved != null) {
             videoUrl = resolved;
             final String? q = item['qualityLabel'] as String?;
@@ -288,8 +309,7 @@ class InvidiousRemoteDatasource {
 
         if (videoUrl == null && muxed.isNotEmpty) {
           for (final Map<String, dynamic> item in muxed) {
-            final String? resolved =
-                _resolveUrl(baseUrl, item['url'] as String?);
+            final String? resolved = _resolveProxiedUrl(baseUrl, videoId, item);
             if (resolved != null) {
               videoUrl = resolved;
               videoQualityLabel =
@@ -307,6 +327,7 @@ class InvidiousRemoteDatasource {
           isVideoMuxed: isVideoMuxed,
           audioBitrateKbps: audioBitrateKbps,
           videoQualityLabel: videoQualityLabel,
+          httpHeaders: proxyHeaders,
           expiresAt: DateTime.now().add(const Duration(minutes: 40)),
         );
       } catch (error) {
@@ -322,13 +343,32 @@ class InvidiousRemoteDatasource {
     return raw.whereType<Map<String, dynamic>>().toList();
   }
 
-  static String? _resolveUrl(String baseUrl, String? raw) {
-    if (raw == null || raw.trim().isEmpty) return null;
-    final String trimmed = raw.trim();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return trimmed;
+  static String? _resolveProxiedUrl(
+    String baseUrl,
+    String videoId,
+    Map<String, dynamic> item,
+  ) {
+    final int itag = _parseInt(item['itag']);
+    final String? raw = item['url'] as String?;
+    if (raw != null && raw.trim().isNotEmpty) {
+      final String trimmed = raw.trim();
+      // Nunca devolver googlevideo.com crudo desde un servidor Invidious
+      // porque está vinculado por IP al servidor y devolvería 403 en el cliente.
+      if (trimmed.contains('googlevideo.com')) {
+        if (itag > 0) {
+          return '$baseUrl/latest_version?id=$videoId&itag=$itag&local=true';
+        }
+        return null;
+      }
+      if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+        return trimmed;
+      }
+      return trimmed.startsWith('/') ? '$baseUrl$trimmed' : '$baseUrl/$trimmed';
     }
-    return trimmed.startsWith('/') ? '$baseUrl$trimmed' : '$baseUrl/$trimmed';
+    if (itag > 0) {
+      return '$baseUrl/latest_version?id=$videoId&itag=$itag&local=true';
+    }
+    return null;
   }
 
   static int _parseInt(Object? raw) {

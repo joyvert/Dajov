@@ -174,9 +174,9 @@ class ListenRoom {
       artworkUrl: map['artworkUrl'] as String?,
       hasOfficialVideo: (map['hasOfficialVideo'] as bool?) ?? true,
       dominantColorValue:
-          (map['dominantColorValue'] as num?)?.toInt() ?? 0xFF132B2E,
+          (map['dominantColorValue'] as num?)?.toInt() ?? 0xFF160C07,
       accentColorValue:
-          (map['accentColorValue'] as num?)?.toInt() ?? 0xFF28DAFA,
+          (map['accentColorValue'] as num?)?.toInt() ?? 0xFFFF5E00,
     );
   }
 

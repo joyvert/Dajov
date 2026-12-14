@@ -48,9 +48,9 @@ class _CreateAlbumDialog extends ConsumerStatefulWidget {
 class _CreateAlbumDialogState extends ConsumerState<_CreateAlbumDialog> {
   static const List<_AlbumColorPreset> _presets = <_AlbumColorPreset>[
     _AlbumColorPreset(
-      name: 'Azul Eléctrico',
-      accent: 0xFF257BFF,
-      dominant: 0xFF0B1328,
+      name: 'Naranja Eléctrico',
+      accent: 0xFFFF5E00,
+      dominant: 0xFF1F0E06,
     ),
     _AlbumColorPreset(
       name: 'Esmeralda',

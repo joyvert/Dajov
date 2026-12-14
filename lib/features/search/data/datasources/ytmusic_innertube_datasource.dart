@@ -16,10 +16,47 @@ class YtMusicInnerTubeDatasource {
       'https://music.youtube.com/youtubei/v1/search';
   static const String _suggestionsUrl =
       'https://music.youtube.com/youtubei/v1/music/get_search_suggestions';
+  static const String _playerUrl =
+      'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
 
   // Parámetros InnerTube WEB_REMIX oficiales para filtrar por categoría en YT Music.
   static const String _paramsSongs = 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV';
   static const String _paramsVideos = 'EgWKAQIQAWoMEAMQBBAJEAoQBRAV';
+
+  static const List<_InnerTubeNativeClientSpec> _streamClients =
+      <_InnerTubeNativeClientSpec>[
+    _InnerTubeNativeClientSpec(
+      clientIdHeader: '3',
+      clientVersion: '20.10.38',
+      userAgent:
+          'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
+      clientContext: <String, Object?>{
+        'clientName': 'ANDROID',
+        'clientVersion': '20.10.38',
+        'androidSdkVersion': 34,
+        'osName': 'Android',
+        'osVersion': '14',
+        'hl': 'es',
+        'gl': 'US',
+      },
+    ),
+    _InnerTubeNativeClientSpec(
+      clientIdHeader: '5',
+      clientVersion: '20.10.4',
+      userAgent:
+          'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+      clientContext: <String, Object?>{
+        'clientName': 'IOS',
+        'clientVersion': '20.10.4',
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+        'hl': 'es',
+        'gl': 'US',
+      },
+    ),
+  ];
 
   static Map<String, Object?> _webRemixContext() {
     return const <String, Object?>{
@@ -339,4 +376,209 @@ class YtMusicInnerTubeDatasource {
       }
     }
   }
+
+  /// Resuelve flujos directos firmados para la IP del dispositivo nativo
+  /// (Windows .exe / Android .apk / iOS) mediante InnerTube ANDROID e IOS.
+  Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
+    Object? lastError;
+
+    for (final _InnerTubeNativeClientSpec spec in _streamClients) {
+      try {
+        final Response<dynamic> response = await _dio.post<dynamic>(
+          _playerUrl,
+          data: <String, Object?>{
+            'videoId': videoId,
+            'context': <String, Object?>{
+              'client': spec.clientContext,
+            },
+            'contentCheckOk': true,
+            'racyCheckOk': true,
+          },
+          options: Options(
+            headers: <String, String>{
+              'Content-Type': 'application/json',
+              'User-Agent': spec.userAgent,
+              'X-YouTube-Client-Name': spec.clientIdHeader,
+              'X-YouTube-Client-Version': spec.clientVersion,
+            },
+            receiveTimeout: const Duration(seconds: 9),
+          ),
+        );
+
+        if (response.data is! Map<String, dynamic>) continue;
+        final Map<String, dynamic> data =
+            response.data as Map<String, dynamic>;
+
+        final Object? playability = data['playabilityStatus'];
+        if (playability is Map<String, dynamic>) {
+          final String? status = playability['status'] as String?;
+          if (status != 'OK') {
+            lastError = playability['reason'] ?? status;
+            continue;
+          }
+        }
+
+        final Object? streamingRaw = data['streamingData'];
+        if (streamingRaw is! Map<String, dynamic>) continue;
+
+        final List<Map<String, dynamic>> adaptive =
+            _asMapList(streamingRaw['adaptiveFormats']);
+        final List<Map<String, dynamic>> muxed =
+            _asMapList(streamingRaw['formats']);
+
+        final List<Map<String, dynamic>> audioCandidates = adaptive
+            .where((Map<String, dynamic> f) {
+              final String mime = (f['mimeType'] as String?) ?? '';
+              final String? url = f['url'] as String?;
+              return mime.startsWith('audio/') &&
+                  url != null &&
+                  url.isNotEmpty;
+            })
+            .toList()
+          ..sort((Map<String, dynamic> a, Map<String, dynamic> b) {
+            final int aMp4 =
+                ((a['mimeType'] as String?) ?? '').startsWith('audio/mp4')
+                    ? 1
+                    : 0;
+            final int bMp4 =
+                ((b['mimeType'] as String?) ?? '').startsWith('audio/mp4')
+                    ? 1
+                    : 0;
+            if (aMp4 != bMp4) return bMp4.compareTo(aMp4);
+            return _asInt(b['bitrate']).compareTo(_asInt(a['bitrate']));
+          });
+
+        String? audioUrl;
+        int? audioBitrateKbps;
+        bool isVideoMuxed = false;
+
+        if (audioCandidates.isNotEmpty) {
+          final Map<String, dynamic> bestAudio = audioCandidates.first;
+          audioUrl = bestAudio['url'] as String?;
+          final int bps = _asInt(bestAudio['bitrate']);
+          if (bps > 0) {
+            audioBitrateKbps = (bps / 1000).round();
+          }
+        } else if (muxed.isNotEmpty) {
+          for (final Map<String, dynamic> item in muxed) {
+            final String? url = item['url'] as String?;
+            if (url != null && url.isNotEmpty) {
+              audioUrl = url;
+              isVideoMuxed = true;
+              break;
+            }
+          }
+        }
+
+        if (audioUrl == null || audioUrl.isEmpty) continue;
+
+        final List<Map<String, dynamic>> videoCandidates = adaptive
+            .where((Map<String, dynamic> f) {
+              final String mime = (f['mimeType'] as String?) ?? '';
+              final String? url = f['url'] as String?;
+              final int height = _asInt(f['height']);
+              return mime.startsWith('video/') &&
+                  url != null &&
+                  url.isNotEmpty &&
+                  height > 0 &&
+                  height <= 1080;
+            })
+            .toList()
+          ..sort((Map<String, dynamic> a, Map<String, dynamic> b) {
+            // Priorizar H.264 (avc1) en MP4 para decodificación por hardware universal en Windows y Android.
+            final int aAvc =
+                ((a['mimeType'] as String?) ?? '').contains('avc1') ? 1 : 0;
+            final int bAvc =
+                ((b['mimeType'] as String?) ?? '').contains('avc1') ? 1 : 0;
+            if (aAvc != bAvc) return bAvc.compareTo(aAvc);
+
+            final int hDiff = _asInt(b['height']).compareTo(_asInt(a['height']));
+            if (hDiff != 0) return hDiff;
+
+            final int aMp4 =
+                ((a['mimeType'] as String?) ?? '').startsWith('video/mp4')
+                    ? 1
+                    : 0;
+            final int bMp4 =
+                ((b['mimeType'] as String?) ?? '').startsWith('video/mp4')
+                    ? 1
+                    : 0;
+            if (aMp4 != bMp4) return bMp4.compareTo(aMp4);
+
+            return _asInt(b['bitrate']).compareTo(_asInt(a['bitrate']));
+          });
+
+        String? videoUrl;
+        String? videoQualityLabel;
+
+        if (videoCandidates.isNotEmpty) {
+          final Map<String, dynamic> bestVideo = videoCandidates.first;
+          videoUrl = bestVideo['url'] as String?;
+          final String? q = bestVideo['qualityLabel'] as String?;
+          final int h = _asInt(bestVideo['height']);
+          videoQualityLabel =
+              (q != null && q.isNotEmpty) ? q : (h > 0 ? '${h}p' : 'HD');
+          isVideoMuxed = false;
+        } else if (muxed.isNotEmpty) {
+          for (final Map<String, dynamic> item in muxed) {
+            final String? url = item['url'] as String?;
+            if (url != null && url.isNotEmpty) {
+              videoUrl = url;
+              videoQualityLabel = (item['qualityLabel'] as String?) ?? 'HD';
+              isVideoMuxed = true;
+              break;
+            }
+          }
+        }
+
+        final int expiresSec =
+            int.tryParse('${streamingRaw['expiresInSeconds'] ?? ''}') ?? 18000;
+        final int safeTtlMinutes = ((expiresSec ~/ 60) - 15).clamp(20, 240);
+
+        return ResolvedMediaStreams(
+          videoId: videoId,
+          audioUrl: audioUrl,
+          videoUrl: videoUrl,
+          isVideoMuxed: isVideoMuxed,
+          audioBitrateKbps: audioBitrateKbps,
+          videoQualityLabel: videoQualityLabel,
+          httpHeaders: <String, String>{
+            'User-Agent': spec.userAgent,
+          },
+          expiresAt: DateTime.now().add(Duration(minutes: safeTtlMinutes)),
+        );
+      } catch (error) {
+        lastError = error;
+      }
+    }
+
+    throw StateError(
+      'InnerTube nativo no pudo resolver flujos para $videoId: $lastError',
+    );
+  }
+
+  static List<Map<String, dynamic>> _asMapList(Object? raw) {
+    if (raw is! List<dynamic>) return <Map<String, dynamic>>[];
+    return raw.whereType<Map<String, dynamic>>().toList();
+  }
+
+  static int _asInt(Object? raw) {
+    if (raw is num) return raw.toInt();
+    if (raw is String) return int.tryParse(raw.trim()) ?? 0;
+    return 0;
+  }
+}
+
+class _InnerTubeNativeClientSpec {
+  const _InnerTubeNativeClientSpec({
+    required this.clientIdHeader,
+    required this.clientVersion,
+    required this.userAgent,
+    required this.clientContext,
+  });
+
+  final String clientIdHeader;
+  final String clientVersion;
+  final String userAgent;
+  final Map<String, Object?> clientContext;
 }

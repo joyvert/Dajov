@@ -259,27 +259,27 @@ class HomeRecommendationsNotifier extends Notifier<HomeRecommendationsState> {
 
   static int _dominantForGenre(String genre) {
     return switch (genre) {
-      'Urbano' => 0xFF0A1124,
+      'Urbano' => 0xFF1E0D06,
       'Pop' => 0xFF2D162C,
       'Rock' => 0xFF221D15,
       'Electrónica' => 0xFF0E2C27,
-      'Hip-Hop' => 0xFF182034,
+      'Hip-Hop' => 0xFF1A1412,
       'Latino' => 0xFF142E24,
       'Clásicos' => 0xFF291A16,
-      _ => 0xFF0D1426,
+      _ => 0xFF1A0D06,
     };
   }
 
   static int _accentForGenre(String genre) {
     return switch (genre) {
-      'Urbano' => 0xFF257BFF,
+      'Urbano' => 0xFFFF5E00,
       'Pop' => 0xFFFF6B9D,
       'Rock' => 0xFFFFC857,
       'Electrónica' => 0xFF2CE5A7,
-      'Hip-Hop' => 0xFF7B8CDE,
+      'Hip-Hop' => 0xFFFF9248,
       'Latino' => 0xFF42E2B8,
       'Clásicos' => 0xFFFF8A5B,
-      _ => 0xFF257BFF,
+      _ => 0xFFFF5E00,
     };
   }
 }

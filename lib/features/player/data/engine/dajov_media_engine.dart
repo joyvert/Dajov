@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dajov/features/player/domain/entities/playback_enums.dart';
 import 'package:dajov/features/search/domain/entities/search_models.dart';
+import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -51,18 +52,24 @@ class DajovMediaEngine {
       final Map<String, String>? headers =
           streams.httpHeaders.isEmpty ? null : streams.httpHeaders;
 
+      await _applyNativeHttpHeaders(headers);
+
+      // Registrar encabezados en la caché interna de Media para pistas primarias y externas.
+      final Media primaryAudioMedia = Media(
+        streams.audioUrl,
+        start: startPosition > Duration.zero ? startPosition : null,
+        httpHeaders: headers,
+      );
+
       final Duration? effectiveStart =
           startPosition > Duration.zero ? startPosition : null;
 
       if (!useVideo) {
         await _player.open(
-          Media(
-            streams.audioUrl,
-            start: effectiveStart,
-            httpHeaders: headers,
-          ),
+          primaryAudioMedia,
           play: autoPlay,
         );
+        await _waitForTrackReady(expectVideo: false);
         await _player.setVideoTrack(VideoTrack.no());
         return;
       }
@@ -76,12 +83,14 @@ class DajovMediaEngine {
           ),
           play: autoPlay,
         );
+        await _waitForTrackReady(expectVideo: true);
         await _player.setVideoTrack(VideoTrack.auto());
         await _player.setAudioTrack(AudioTrack.auto());
         return;
       }
 
-      // Flujo separado 1080p HD (Video-Only) + Audio HQ sincronizados por libmpv.
+      // Flujo separado 1080p HD (Video-Only) + Audio HQ sincronizados por libmpv:
+      // esperar a que el demuxer primario cargue antes de ejecutar `audio-add`.
       await _player.open(
         Media(
           streams.videoUrl!,
@@ -90,6 +99,7 @@ class DajovMediaEngine {
         ),
         play: false,
       );
+      await _waitForTrackReady(expectVideo: true);
       await _player.setVideoTrack(VideoTrack.auto());
       await _player.setAudioTrack(
         AudioTrack.uri(
@@ -98,13 +108,67 @@ class DajovMediaEngine {
         ),
       );
 
-      if (startPosition > Duration.zero) {
+      if (startPosition > Duration.zero &&
+          (_player.state.position - startPosition).abs() >
+              const Duration(seconds: 2)) {
         await _player.seek(startPosition);
       }
       if (autoPlay) {
         await _player.play();
       }
     });
+  }
+
+  Future<void> _applyNativeHttpHeaders(Map<String, String>? headers) async {
+    if (kIsWeb || _player.platform is! NativePlayer) return;
+    try {
+      final dynamic native = _player.platform;
+      final String userAgent = headers?['User-Agent'] ??
+          headers?['user-agent'] ??
+          'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip';
+      await native.setProperty('user-agent', userAgent);
+
+      final String referer =
+          headers?['Referer'] ?? headers?['referer'] ?? '';
+      await native.setProperty('referrer', referer);
+    } catch (_) {
+      // Continuar con httpHeaders por-Media si alguna propiedad no aplica.
+    }
+  }
+
+  Future<void> _waitForTrackReady({required bool expectVideo}) async {
+    if (_isDisposed) return;
+    bool hasExpectedTracks(Tracks tracks) {
+      return expectVideo ? tracks.video.length > 2 : tracks.audio.length > 2;
+    }
+
+    if (hasExpectedTracks(_player.state.tracks)) {
+      return;
+    }
+
+    final Completer<void> completer = Completer<void>();
+    StreamSubscription<Tracks>? tracksSub;
+    StreamSubscription<String>? errorSub;
+
+    tracksSub = _player.stream.tracks.listen((Tracks tracks) {
+      if (hasExpectedTracks(tracks) && !completer.isCompleted) {
+        completer.complete();
+      }
+    });
+
+    errorSub = _player.stream.error.listen((String err) {
+      final String clean = err.trim();
+      if (clean.isNotEmpty && !completer.isCompleted) {
+        completer.completeError(StateError(clean));
+      }
+    });
+
+    try {
+      await completer.future.timeout(const Duration(seconds: 9));
+    } finally {
+      await tracksSub.cancel();
+      await errorSub.cancel();
+    }
   }
 
   /// Alterna entre Audio HD y Video HD preservando exactamente el mismo instante

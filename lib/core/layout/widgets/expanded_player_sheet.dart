@@ -77,6 +77,7 @@ class ExpandedPlayerSheet extends ConsumerWidget {
           if (!kIsWeb &&
               videoController != null &&
               playerState.hasActiveStream &&
+              playerState.mode == PlaybackMode.video &&
               track.hasOfficialVideo)
             _NativeVideoBackdrop(controller: videoController),
           SafeArea(

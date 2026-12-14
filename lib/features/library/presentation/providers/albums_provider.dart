@@ -102,8 +102,8 @@ class AlbumsNotifier extends Notifier<AlbumsState> {
     String subtitle = '',
     String description = '',
     String? coverUrl,
-    int accentColorValue = 0xFF28DAFA,
-    int dominantColorValue = 0xFF132B2E,
+    int accentColorValue = 0xFFFF5E00,
+    int dominantColorValue = 0xFF160C07,
     List<DajovTrack> initialTracks = const <DajovTrack>[],
   }) async {
     final int now = DateTime.now().millisecondsSinceEpoch;
