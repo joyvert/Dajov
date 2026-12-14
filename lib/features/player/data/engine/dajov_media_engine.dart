@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dajov/features/player/data/engine/local_stream_proxy.dart';
 import 'package:dajov/features/player/domain/entities/playback_enums.dart';
 import 'package:dajov/features/search/domain/entities/search_models.dart';
 import 'package:flutter/foundation.dart';
@@ -54,11 +55,22 @@ class DajovMediaEngine {
 
       await _applyNativeHttpHeaders(headers);
 
-      // Registrar encabezados en la caché interna de Media para pistas primarias y externas.
-      final Media primaryAudioMedia = Media(
+      // Envolver URLs remotas mediante el micro-proxy HTTP local para que libmpv
+      // reciba siempre bloques Range válidos desde 127.0.0.1 sin error 403.
+      final String localAudioUrl = await LocalStreamProxy.instance.registerUrl(
         streams.audioUrl,
+        headers: streams.httpHeaders,
+      );
+      final String? localVideoUrl = streams.hasVideoStream
+          ? await LocalStreamProxy.instance.registerUrl(
+              streams.videoUrl!,
+              headers: streams.httpHeaders,
+            )
+          : null;
+
+      final Media primaryAudioMedia = Media(
+        localAudioUrl,
         start: startPosition > Duration.zero ? startPosition : null,
-        httpHeaders: headers,
       );
 
       final Duration? effectiveStart =
@@ -77,9 +89,8 @@ class DajovMediaEngine {
       if (streams.isVideoMuxed) {
         await _player.open(
           Media(
-            streams.videoUrl!,
+            localVideoUrl!,
             start: effectiveStart,
-            httpHeaders: headers,
           ),
           play: autoPlay,
         );
@@ -93,9 +104,8 @@ class DajovMediaEngine {
       // esperar a que el demuxer primario cargue antes de ejecutar `audio-add`.
       await _player.open(
         Media(
-          streams.videoUrl!,
+          localVideoUrl!,
           start: effectiveStart,
-          httpHeaders: headers,
         ),
         play: false,
       );
@@ -103,7 +113,7 @@ class DajovMediaEngine {
       await _player.setVideoTrack(VideoTrack.auto());
       await _player.setAudioTrack(
         AudioTrack.uri(
-          streams.audioUrl,
+          localAudioUrl,
           title: 'Dajov HQ Audio',
         ),
       );
@@ -237,5 +247,6 @@ class DajovMediaEngine {
     if (_isDisposed) return;
     _isDisposed = true;
     await _player.dispose();
+    await LocalStreamProxy.instance.dispose();
   }
 }

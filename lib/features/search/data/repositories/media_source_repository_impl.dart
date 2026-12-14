@@ -363,25 +363,33 @@ class MediaSourceRepositoryImpl implements MediaSourceRepository {
     String videoId,
     SearchSourceMode preferredSource,
   ) async {
-    if (!kIsWeb) {
-      try {
-        return await _ytMusic.resolveStreams(videoId);
-      } catch (_) {
-        // Continuar con proxy Invidious (?local=true) o extractor alternativo.
-      }
-    }
-
+    // Prioridad 1: Invidious con `?local=true` (stream proxied sin bloqueo IP ni límite de 1 MB).
     try {
       return await _invidious.resolveStreams(videoId);
     } catch (_) {
-      // Continuar con extractor nativo / Piped.
+      // Continuar con extractores alternativos.
     }
 
     if (preferredSource == SearchSourceMode.pipedApi) {
       try {
         return await _piped.resolveStreams(videoId);
       } catch (_) {
-        return _youtube.resolveStreams(videoId);
+        if (!kIsWeb) {
+          try {
+            return await _ytMusic.resolveStreams(videoId);
+          } catch (_) {
+            return _youtube.resolveStreams(videoId);
+          }
+        }
+        rethrow;
+      }
+    }
+
+    if (!kIsWeb) {
+      try {
+        return await _ytMusic.resolveStreams(videoId);
+      } catch (_) {
+        // Continuar con YoutubeExplode / Piped.
       }
     }
 
