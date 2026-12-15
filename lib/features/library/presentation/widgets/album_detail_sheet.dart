@@ -11,9 +11,11 @@ import 'package:dajov/core/utils/duration_formatter.dart';
 import 'package:dajov/features/library/domain/entities/dajov_album.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
 import 'package:dajov/features/library/presentation/widgets/album_cover_card.dart';
+import 'package:dajov/features/offline/presentation/providers/offline_downloads_provider.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -145,6 +147,72 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
     }
   }
 
+  Future<void> _handleAlbumDownloadTap(
+    DajovAlbum album,
+    OfflineDownloadsState offlineState,
+  ) async {
+    if (kIsWeb) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: DajovColors.petrolElevated,
+          content: Text(
+            'El modo offline está disponible en la app de Android (.apk) y Windows (.exe).',
+            style: TextStyle(color: DajovColors.textPrimary),
+          ),
+        ),
+      );
+      return;
+    }
+    if (album.tracks.isEmpty) return;
+
+    if (offlineState.isAlbumDownloaded(album)) {
+      final bool? remove = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext dialogContext) {
+          return AlertDialog(
+            title: const Text('Quitar descargas offline'),
+            content: Text(
+              '¿Deseas eliminar los archivos offline de "${album.title}" de este dispositivo? El álbum seguirá guardado en tu cuenta.',
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: DajovColors.error,
+                  foregroundColor: DajovColors.textPrimary,
+                ),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Quitar descargas'),
+              ),
+            ],
+          );
+        },
+      );
+      if (remove == true && mounted) {
+        await ref
+            .read(offlineDownloadsProvider.notifier)
+            .removeAlbumDownloads(album);
+      }
+      return;
+    }
+
+    if (offlineState.isAlbumDownloading(album)) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: DajovColors.petrolElevated,
+        content: Text(
+          'Descargando "${album.title}" para escuchar sin internet...',
+          style: const TextStyle(color: DajovColors.textPrimary),
+        ),
+      ),
+    );
+    await ref.read(offlineDownloadsProvider.notifier).downloadAlbum(album);
+  }
+
   void _playOrToggleAlbum(DajovAlbum album) {
     if (album.tracks.isEmpty) return;
     final PlayerUiState playerState = ref.read(playerUiProvider);
@@ -214,6 +282,12 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
     final String userName = ref.watch(
       authProfileProvider.select((AuthProfileState s) => s.profile.displayName),
     );
+    final OfflineDownloadsState offlineState =
+        ref.watch(offlineDownloadsProvider);
+    final bool isAlbumDownloaded = offlineState.isAlbumDownloaded(album);
+    final bool isAlbumDownloading = offlineState.isAlbumDownloading(album);
+    final double albumDownloadProgress =
+        offlineState.albumDownloadProgress(album);
 
     final bool isAlbumActive = album.tracks.any(
       (DajovTrack t) => t.id == activeTrack.id,
@@ -480,7 +554,51 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                                     borderRadius: 6,
                                     showMixStrip: false,
                                   ),
-                                  const SizedBox(width: 10),
+                                  const SizedBox(width: 8),
+                                  if (isAlbumDownloading)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      child: SizedBox(
+                                        width: 24,
+                                        height: 24,
+                                        child: CircularProgressIndicator(
+                                          value: albumDownloadProgress > 0.02
+                                              ? albumDownloadProgress
+                                              : null,
+                                          strokeWidth: 2.6,
+                                          color: DajovColors.cyanBright,
+                                          backgroundColor: DajovColors.cyan
+                                              .withValues(alpha: 0.2),
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    IconButton(
+                                      tooltip: isAlbumDownloaded
+                                          ? 'Descargado offline (toca para gestionar)'
+                                          : 'Descargar álbum para escuchar sin internet',
+                                      onPressed: album.tracks.isEmpty
+                                          ? null
+                                          : () => unawaited(
+                                                _handleAlbumDownloadTap(
+                                                  album,
+                                                  offlineState,
+                                                ),
+                                              ),
+                                      icon: Icon(
+                                        isAlbumDownloaded
+                                            ? Icons
+                                                .download_for_offline_rounded
+                                            : Icons
+                                                .download_for_offline_outlined,
+                                        size: 26,
+                                        color: isAlbumDownloaded
+                                            ? DajovColors.cyanBright
+                                            : DajovColors.textSecondary,
+                                      ),
+                                    ),
                                   if (album.isUserCreated)
                                     IconButton(
                                       tooltip: 'Añadir canciones',
@@ -665,6 +783,12 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                                 final DajovTrack track = visibleTracks[index];
                                 final bool isCurrent =
                                     track.id == activeTrack.id;
+                                final bool isTrackDownloaded =
+                                    offlineState.isTrackDownloaded(track.id);
+                                final bool isTrackDownloading =
+                                    offlineState.isTrackDownloading(track.id);
+                                final double? trackProgress =
+                                    offlineState.progressForTrack(track.id);
 
                                 return InkWell(
                                   onTap: () => unawaited(
@@ -716,6 +840,16 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                                               const SizedBox(height: 3),
                                               Row(
                                                 children: <Widget>[
+                                                  if (isTrackDownloaded) ...<Widget>[
+                                                    const Icon(
+                                                      Icons
+                                                          .download_for_offline_rounded,
+                                                      size: 14,
+                                                      color: DajovColors
+                                                          .cyanBright,
+                                                    ),
+                                                    const SizedBox(width: 5),
+                                                  ],
                                                   if (track
                                                       .hasOfficialVideo) ...<Widget>[
                                                     Container(
@@ -776,6 +910,66 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                                               color: DajovColors.cyanBright,
                                             ),
                                           ),
+                                        if (!kIsWeb)
+                                          isTrackDownloading
+                                              ? Padding(
+                                                  padding: const EdgeInsets.all(
+                                                    10,
+                                                  ),
+                                                  child: SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                      value: trackProgress !=
+                                                                  null &&
+                                                              trackProgress >
+                                                                  0.02
+                                                          ? trackProgress
+                                                          : null,
+                                                      strokeWidth: 2.2,
+                                                      color: DajovColors
+                                                          .cyanBright,
+                                                    ),
+                                                  ),
+                                                )
+                                              : IconButton(
+                                                  tooltip: isTrackDownloaded
+                                                      ? 'Quitar descarga offline'
+                                                      : 'Descargar para escuchar offline',
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  onPressed: () {
+                                                    final OfflineDownloadsNotifier
+                                                        dl = ref.read(
+                                                      offlineDownloadsProvider
+                                                          .notifier,
+                                                    );
+                                                    if (isTrackDownloaded) {
+                                                      unawaited(
+                                                        dl.removeTrackDownload(
+                                                          track.id,
+                                                        ),
+                                                      );
+                                                    } else {
+                                                      unawaited(
+                                                        dl.downloadTrack(track),
+                                                      );
+                                                    }
+                                                  },
+                                                  icon: Icon(
+                                                    isTrackDownloaded
+                                                        ? Icons
+                                                            .download_done_rounded
+                                                        : Icons
+                                                            .download_rounded,
+                                                    size: 19,
+                                                    color: isTrackDownloaded
+                                                        ? DajovColors.cyanBright
+                                                        : DajovColors
+                                                            .textSecondary,
+                                                  ),
+                                                ),
                                         if (track.hasOfficialVideo)
                                           IconButton(
                                             tooltip: 'Ver en Video HD',

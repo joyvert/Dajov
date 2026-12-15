@@ -9,6 +9,7 @@ import 'package:dajov/core/update/app_update_provider.dart';
 import 'package:dajov/features/dedications/domain/entities/track_dedication.dart';
 import 'package:dajov/features/dedications/presentation/providers/dedications_provider.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
+import 'package:dajov/features/offline/presentation/providers/offline_downloads_provider.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
@@ -234,6 +235,72 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
     }
   }
 
+  String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    final double mb = bytes / (1024 * 1024);
+    if (mb < 1) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${mb.toStringAsFixed(1)} MB';
+  }
+
+  Future<void> _confirmClearOfflineDownloads(
+    OfflineDownloadsState offlineState,
+  ) async {
+    if (offlineState.downloadedTracks.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: DajovColors.petrolElevated,
+          content: Text(
+            'Aún no tienes canciones descargadas en este dispositivo.',
+            style: TextStyle(color: DajovColors.textPrimary),
+          ),
+        ),
+      );
+      return;
+    }
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Limpiar descargas offline'),
+          content: Text(
+            'Se eliminarán ${offlineState.downloadedTracks.length} canciones locales (${_formatBytes(offlineState.totalBytes)}) de este dispositivo. Tus álbumes y favoritas seguirán intactos en tu cuenta.',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: DajovColors.error,
+                foregroundColor: DajovColors.textPrimary,
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Liberar espacio'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true && mounted) {
+      await ref.read(offlineDownloadsProvider.notifier).clearAllDownloads();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: DajovColors.petrolElevated,
+          content: Text(
+            'Descargas offline eliminadas.',
+            style: TextStyle(color: DajovColors.textPrimary),
+          ),
+        ),
+      );
+    }
+  }
+
   String _formatSyncLabel(DateTime? dt) {
     if (dt == null) return 'Sincroniza álbumes y favoritas';
     final String h = dt.hour.toString().padLeft(2, '0');
@@ -259,6 +326,8 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
       playerUiProvider.select((PlayerUiState s) => s.mode),
     );
     final AppUpdateState updateState = ref.watch(appUpdateProvider);
+    final OfflineDownloadsState offlineState =
+        ref.watch(offlineDownloadsProvider);
 
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -551,6 +620,19 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   onTap: () => unawaited(showAppUpdateDialog(context)),
                 ),
                 const SizedBox(height: 8),
+                if (!kIsWeb) ...<Widget>[
+                  _AccountOptionTile(
+                    icon: Icons.offline_pin_rounded,
+                    title: 'Almacenamiento offline',
+                    subtitle: offlineState.downloadedTracks.isEmpty
+                        ? 'Sin descargas locales • Descarga álbumes para oír sin internet'
+                        : '${offlineState.downloadedTracks.length} canciones • ${_formatBytes(offlineState.totalBytes)} en este dispositivo',
+                    onTap: () => unawaited(
+                      _confirmClearOfflineDownloads(offlineState),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 if (!kIsWeb &&
                     defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
                   _AccountOptionTile(

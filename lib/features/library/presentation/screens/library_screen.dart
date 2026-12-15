@@ -15,10 +15,12 @@ import 'package:dajov/features/library/presentation/widgets/add_to_album_dialog.
 import 'package:dajov/features/library/presentation/widgets/album_cover_card.dart';
 import 'package:dajov/features/library/presentation/widgets/album_detail_sheet.dart';
 import 'package:dajov/features/library/presentation/widgets/create_album_dialog.dart';
+import 'package:dajov/features/offline/presentation/providers/offline_downloads_provider.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:dajov/features/search/presentation/providers/search_providers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -206,6 +208,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ),
     );
     final SearchState searchState = ref.watch(searchControllerProvider);
+    final OfflineDownloadsState offlineState =
+        ref.watch(offlineDownloadsProvider);
 
     final Map<String, DajovTrack> knownTracks = _buildKnownTracksMap(
       albumsState: albumsState,
@@ -375,6 +379,34 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 key: _favoritesSectionKey,
                 title: 'Favoritos guardados',
                 isHighlighted: _highlightedSection == LibrarySection.favorites,
+                trailingAction: (!kIsWeb && favorites.isNotEmpty)
+                    ? TextButton.icon(
+                        onPressed: () => unawaited(
+                          ref
+                              .read(offlineDownloadsProvider.notifier)
+                              .downloadTracksBatch(favorites),
+                        ),
+                        icon: Icon(
+                          favorites.every(
+                            (DajovTrack t) =>
+                                offlineState.isTrackDownloaded(t.id),
+                          )
+                              ? Icons.download_done_rounded
+                              : Icons.download_for_offline_outlined,
+                          size: 18,
+                          color: DajovColors.cyanBright,
+                        ),
+                        label: Text(
+                          favorites.every(
+                            (DajovTrack t) =>
+                                offlineState.isTrackDownloaded(t.id),
+                          )
+                              ? 'Offline listo'
+                              : 'Descargar todas',
+                          style: const TextStyle(color: DajovColors.cyanBright),
+                        ),
+                      )
+                    : null,
                 child: favorites.isEmpty
                     ? DajovGlassContainer.panel(
                         padding: const EdgeInsets.all(20),
@@ -449,6 +481,75 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                             ],
                                           ),
                                         ),
+                                        if (!kIsWeb)
+                                          offlineState.isTrackDownloading(
+                                            track.id,
+                                          )
+                                              ? Padding(
+                                                  padding: const EdgeInsets.all(
+                                                    10,
+                                                  ),
+                                                  child: SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                      value: offlineState
+                                                          .progressForTrack(
+                                                        track.id,
+                                                      ),
+                                                      strokeWidth: 2.2,
+                                                      color: DajovColors
+                                                          .cyanBright,
+                                                    ),
+                                                  ),
+                                                )
+                                              : IconButton(
+                                                  tooltip: offlineState
+                                                          .isTrackDownloaded(
+                                                        track.id,
+                                                      )
+                                                      ? 'Disponible sin internet (toca para quitar)'
+                                                      : 'Descargar para escuchar offline',
+                                                  onPressed: () {
+                                                    final OfflineDownloadsNotifier
+                                                        dl = ref.read(
+                                                      offlineDownloadsProvider
+                                                          .notifier,
+                                                    );
+                                                    if (offlineState
+                                                        .isTrackDownloaded(
+                                                      track.id,
+                                                    )) {
+                                                      unawaited(
+                                                        dl.removeTrackDownload(
+                                                          track.id,
+                                                        ),
+                                                      );
+                                                    } else {
+                                                      unawaited(
+                                                        dl.downloadTrack(track),
+                                                      );
+                                                    }
+                                                  },
+                                                  icon: Icon(
+                                                    offlineState
+                                                            .isTrackDownloaded(
+                                                          track.id,
+                                                        )
+                                                        ? Icons
+                                                            .download_for_offline_rounded
+                                                        : Icons
+                                                            .download_for_offline_outlined,
+                                                    color: offlineState
+                                                            .isTrackDownloaded(
+                                                          track.id,
+                                                        )
+                                                        ? DajovColors.cyanBright
+                                                        : DajovColors
+                                                            .textSecondary,
+                                                  ),
+                                                ),
                                         IconButton(
                                           tooltip: 'Añadir a un álbum',
                                           onPressed: () => unawaited(
@@ -636,11 +737,13 @@ class _LibrarySectionContainer extends StatelessWidget {
     required this.title,
     required this.isHighlighted,
     required this.child,
+    this.trailingAction,
   });
 
   final String title;
   final bool isHighlighted;
   final Widget child;
+  final Widget? trailingAction;
 
   @override
   Widget build(BuildContext context) {
@@ -686,6 +789,7 @@ class _LibrarySectionContainer extends StatelessWidget {
                       ),
                 ),
               ),
+              if (trailingAction != null) trailingAction!,
               if (isHighlighted)
                 Container(
                   padding: const EdgeInsets.symmetric(

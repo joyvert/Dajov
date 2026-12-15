@@ -172,6 +172,33 @@ class DajovMediaEngine with WidgetsBindingObserver {
     });
   }
 
+  /// Reproduce un archivo de audio descargado localmente sin usar internet.
+  Future<void> loadLocalAudioFile({
+    required String filePath,
+    required String mediaId,
+    Duration startPosition = Duration.zero,
+    bool autoPlay = true,
+  }) {
+    return _enqueue(() async {
+      if (_isDisposed) return;
+
+      final Duration? effectiveStart =
+          startPosition > Duration.zero ? startPosition : null;
+
+      await _player.open(
+        Media(
+          filePath,
+          start: effectiveStart,
+        ),
+        play: autoPlay,
+      );
+      await _waitForTrackReady(expectVideo: false);
+      await _player.setVideoTrack(VideoTrack.no());
+      _loadedVideoId = mediaId;
+      _loadedHasVideo = false;
+    });
+  }
+
   Future<void> _applyNativeHttpHeaders(Map<String, String>? headers) async {
     if (kIsWeb || _player.platform is! NativePlayer) return;
     try {

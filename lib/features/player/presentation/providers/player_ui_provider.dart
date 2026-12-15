@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:dajov/core/theme/ambient_palette_provider.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
 import 'package:dajov/features/listen_together/presentation/providers/listen_together_provider.dart';
+import 'package:dajov/features/offline/presentation/providers/offline_downloads_provider.dart';
 import 'package:dajov/features/player/data/engine/dajov_audio_handler.dart';
 import 'package:dajov/features/player/data/engine/dajov_media_engine.dart';
 import 'package:dajov/features/player/data/engine/web_youtube_bridge.dart';
@@ -449,9 +450,48 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     ref.read(albumsProvider.notifier).recordPlayedTrack(track);
     _broadcastToListenRoomIfHost();
 
+    // 1) Si existe descarga local offline en Android/Windows:
+    //    - En modo Audio se reproduce al instante sin usar internet.
+    //    - En modo Video también sirve como respaldo inmediato si no hay conexión.
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    final String? localOfflinePath = (!kIsWeb && engine != null)
+        ? await ref
+            .read(offlineDownloadsProvider.notifier)
+            .resolveValidLocalAudioPath(track.id)
+        : null;
+    if (!ref.mounted || generation != _loadGeneration) return;
+
+    if (localOfflinePath != null &&
+        engine != null &&
+        targetMode == PlaybackMode.audio) {
+      try {
+        await engine.loadLocalAudioFile(
+          filePath: localOfflinePath,
+          mediaId: track.videoId ?? track.id,
+          startPosition: Duration.zero,
+          autoPlay: true,
+        );
+        if (!ref.mounted || generation != _loadGeneration) return;
+        ref.read(audioHandlerProvider)?.updateNowPlaying(
+              track,
+              resolvedDuration: engine.duration,
+            );
+        state = state.copyWith(
+          mode: PlaybackMode.audio,
+          isBuffering: false,
+          hasActiveStream: true,
+          audioBitrateKbps: 128,
+          clearError: true,
+        );
+        return;
+      } catch (_) {
+        // Si el archivo local fallara, continuar hacia streaming normal.
+      }
+    }
+
     DajovTrack playableTrack = track;
     if (!playableTrack.isStreamable &&
-        (_useWebYouTube || ref.read(mediaEngineProvider) != null)) {
+        (_useWebYouTube || engine != null)) {
       state = state.copyWith(isBuffering: true);
       try {
         playableTrack = await ref
@@ -467,6 +507,27 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         );
       } catch (_) {
         if (!ref.mounted || generation != _loadGeneration) return;
+        if (localOfflinePath != null && engine != null) {
+          await engine.loadLocalAudioFile(
+            filePath: localOfflinePath,
+            mediaId: track.videoId ?? track.id,
+            startPosition: Duration.zero,
+            autoPlay: true,
+          );
+          if (!ref.mounted || generation != _loadGeneration) return;
+          ref.read(audioHandlerProvider)?.updateNowPlaying(
+                track,
+                resolvedDuration: engine.duration,
+              );
+          state = state.copyWith(
+            mode: PlaybackMode.audio,
+            isBuffering: false,
+            hasActiveStream: true,
+            audioBitrateKbps: 128,
+            clearError: true,
+          );
+          return;
+        }
         state = state.copyWith(
           isPlaying: false,
           isBuffering: false,
@@ -500,7 +561,6 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       return;
     }
 
-    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
     if (engine == null) {
       return;
     }
@@ -558,6 +618,33 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       );
     } catch (error) {
       if (!ref.mounted || generation != _loadGeneration) return;
+      // Si el usuario estaba sin internet en modo Video pero tiene la canción
+      // descargada localmente, reproducir el audio offline automáticamente.
+      if (localOfflinePath != null) {
+        try {
+          await engine.loadLocalAudioFile(
+            filePath: localOfflinePath,
+            mediaId: playableTrack.videoId ?? playableTrack.id,
+            startPosition: Duration.zero,
+            autoPlay: true,
+          );
+          if (!ref.mounted || generation != _loadGeneration) return;
+          ref.read(audioHandlerProvider)?.updateNowPlaying(
+                playableTrack,
+                resolvedDuration: engine.duration,
+              );
+          state = state.copyWith(
+            mode: PlaybackMode.audio,
+            isBuffering: false,
+            hasActiveStream: true,
+            audioBitrateKbps: 128,
+            clearError: true,
+          );
+          return;
+        } catch (_) {
+          // Mostrar error estándar si también fallara el archivo local.
+        }
+      }
       state = state.copyWith(
         isPlaying: false,
         isBuffering: false,
