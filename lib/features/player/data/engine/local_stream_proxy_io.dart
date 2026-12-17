@@ -22,6 +22,7 @@ class LocalStreamProxy {
 
   static final LocalStreamProxy instance = LocalStreamProxy._();
 
+  static const int _initialChunkSize = 256 * 1024;
   static const int _chunkSize = 1024 * 1024;
   static const int _maxRegisteredEntries = 40;
 
@@ -112,13 +113,15 @@ class LocalStreamProxy {
       final bool isRangeRequest = rangeHeader != null && rangeHeader.trim().isNotEmpty;
       final bool isHead = request.method.toUpperCase() == 'HEAD';
 
-      // Primer bloque: consulta los primeros bytes y obtiene `Content-Range` + `Content-Type`.
+      // Primer bloque ligero (256 KB al inicio) para entregar el primer audio casi al instante.
       final int firstStart = parsedRange.start;
+      final int targetInitialSize =
+          firstStart == 0 ? _initialChunkSize : _chunkSize;
       final int firstChunkEnd = parsedRange.end != null
-          ? (parsedRange.end! < firstStart + _chunkSize - 1
+          ? (parsedRange.end! < firstStart + targetInitialSize - 1
               ? parsedRange.end!
-              : firstStart + _chunkSize - 1)
-          : firstStart + _chunkSize - 1;
+              : firstStart + targetInitialSize - 1)
+          : firstStart + targetInitialSize - 1;
 
       final HttpClientResponse firstRes = await _fetchChunk(
         source,

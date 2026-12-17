@@ -188,6 +188,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       <StreamSubscription<dynamic>>[];
   int _loadGeneration = 0;
   ResolvedMediaStreams? _activeStreams;
+  final Set<String> _prefetchedTrackIds = <String>{};
   Timer? _webPollTimer;
   bool _webHandledCompleted = false;
   DateTime? _webLoadStartedAt;
@@ -483,6 +484,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
           audioBitrateKbps: 128,
           clearError: true,
         );
+        _prefetchNextInQueue();
         return;
       } catch (_) {
         // Si el archivo local fallara, continuar hacia streaming normal.
@@ -616,6 +618,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         audioBitrateKbps: streams.audioBitrateKbps,
         clearError: true,
       );
+      _prefetchNextInQueue();
     } catch (error) {
       if (!ref.mounted || generation != _loadGeneration) return;
       // Si el usuario estaba sin internet en modo Video pero tiene la canción
@@ -834,6 +837,52 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
   Future<void> retryCurrentTrack() async {
     await selectTrack(state.currentTrack, preferredMode: state.mode);
+  }
+
+  /// Precarga silenciosamente en caché el `videoId` y las URLs de stream de una
+  /// pista para que al tocarla o pasar a la siguiente arranque casi al instante.
+  Future<void> prefetchTrack(DajovTrack track) async {
+    if (kIsWeb || _useWebYouTube) return;
+    if (_prefetchedTrackIds.contains(track.id)) return;
+    if (ref.read(offlineDownloadsProvider).isTrackDownloaded(track.id)) return;
+
+    _prefetchedTrackIds.add(track.id);
+    if (_prefetchedTrackIds.length > 40) {
+      _prefetchedTrackIds.remove(_prefetchedTrackIds.first);
+    }
+
+    try {
+      final MediaSourceRepository repo = ref.read(mediaSourceRepositoryProvider);
+      DajovTrack target = track;
+      if (!target.isStreamable) {
+        target = await repo.resolvePlayableTrack(track);
+      }
+      final String? videoId = target.videoId;
+      if (videoId == null || videoId.isEmpty) return;
+
+      final SearchSourceMode sourceMode = ref.read(
+        searchControllerProvider.select((SearchState s) => s.sourceMode),
+      );
+      await repo.resolveStreams(
+        videoId,
+        preferredSource: sourceMode,
+      );
+    } catch (_) {
+      _prefetchedTrackIds.remove(track.id);
+    }
+  }
+
+  void _prefetchNextInQueue() {
+    if (kIsWeb || state.queue.length < 2) return;
+    final int currentIndex = state.queue.indexWhere(
+      (DajovTrack t) => t.id == state.currentTrack.id,
+    );
+    if (currentIndex < 0) return;
+    final int nextIndex = (currentIndex + 1) % state.queue.length;
+    final DajovTrack nextTrack = state.queue[nextIndex];
+    if (nextTrack.id != state.currentTrack.id) {
+      unawaited(prefetchTrack(nextTrack));
+    }
   }
 
   void seekTo(Duration position) {

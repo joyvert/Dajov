@@ -79,6 +79,23 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final DajovAlbum? album = ref
+          .read(albumsProvider)
+          .allAlbums
+          .cast<DajovAlbum?>()
+          .firstWhere(
+            (DajovAlbum? item) => item?.id == widget.albumId,
+            orElse: () => null,
+          );
+      if (album != null && album.tracks.isNotEmpty) {
+        final PlayerUiNotifier player = ref.read(playerUiProvider.notifier);
+        for (final DajovTrack t in album.tracks.take(2)) {
+          unawaited(player.prefetchTrack(t));
+        }
+      }
+    });
   }
 
   @override
