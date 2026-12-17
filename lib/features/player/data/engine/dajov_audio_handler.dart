@@ -13,7 +13,7 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
     this.isNativeServiceConnected = false,
   }) : _engine = engine {
     _bindEngineStreams();
-    _bindAndroidAudioInterruptions();
+    _bindAndroidNativeBridge();
   }
 
   final DajovMediaEngine _engine;
@@ -21,6 +21,8 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
   final List<StreamSubscription<dynamic>> _subscriptions =
       <StreamSubscription<dynamic>>[];
 
+  DajovTrack? _currentTrack;
+  Duration _resolvedDuration = Duration.zero;
   Duration _lastBroadcastPosition = Duration.zero;
   bool _pausedByTransientFocusLoss = false;
   double? _volumeBeforeDuck;
@@ -28,7 +30,10 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? onSkipToNext;
   Future<void> Function()? onSkipToPrevious;
 
-  void _bindAndroidAudioInterruptions() {
+  static bool get _isAndroidNative =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  void _bindAndroidNativeBridge() {
     AndroidBackgroundBridge.instance.onAudioInterruption = (String action) {
       switch (action) {
         case 'pause':
@@ -61,6 +66,32 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
           }
       }
     };
+
+    AndroidBackgroundBridge.instance.onMediaAction =
+        (String action, int positionMs) {
+      switch (action) {
+        case 'play':
+          unawaited(play());
+        case 'pause':
+          unawaited(pause());
+        case 'playPause':
+          if (_engine.isPlaying) {
+            unawaited(pause());
+          } else {
+            unawaited(play());
+          }
+        case 'next':
+          unawaited(skipToNext());
+        case 'previous':
+          unawaited(skipToPrevious());
+        case 'seek':
+          if (positionMs >= 0) {
+            unawaited(seek(Duration(milliseconds: positionMs)));
+          }
+        case 'stop':
+          unawaited(stop());
+      }
+    };
   }
 
   void _bindEngineStreams() {
@@ -84,11 +115,12 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
     );
     _subscriptions.add(
       _engine.durationStream.listen((Duration duration) {
-        final MediaItem? current = mediaItem.valueOrNull;
-        if (current != null &&
-            duration > Duration.zero &&
-            current.duration != duration) {
-          mediaItem.add(current.copyWith(duration: duration));
+        if (duration > Duration.zero && duration != _resolvedDuration) {
+          _resolvedDuration = duration;
+          final MediaItem? current = mediaItem.valueOrNull;
+          if (current != null && current.duration != duration) {
+            mediaItem.add(current.copyWith(duration: duration));
+          }
           _broadcastState();
         }
       }),
@@ -108,14 +140,21 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void updateNowPlaying(DajovTrack track, {Duration? resolvedDuration}) {
+    _currentTrack = track;
+    final Duration effectiveDuration =
+        (resolvedDuration != null && resolvedDuration > Duration.zero)
+            ? resolvedDuration
+            : (_engine.duration > Duration.zero
+                ? _engine.duration
+                : track.duration);
+    if (effectiveDuration > Duration.zero) {
+      _resolvedDuration = effectiveDuration;
+    }
+
     final Uri? artUri =
         track.artworkUrl != null && track.artworkUrl!.isNotEmpty
             ? Uri.tryParse(track.artworkUrl!)
             : null;
-    final Duration effectiveDuration =
-        (resolvedDuration != null && resolvedDuration > Duration.zero)
-            ? resolvedDuration
-            : track.duration;
 
     unawaited(AndroidBackgroundBridge.instance.setPlaybackActive(true));
 
@@ -129,18 +168,43 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
         artUri: artUri,
       ),
     );
-    _broadcastState();
+    _broadcastState(forceAndroidNotification: true);
   }
 
   void syncPlaybackState() {
     _broadcastState();
   }
 
-  void _broadcastState({bool completed = false}) {
+  void _broadcastState({
+    bool completed = false,
+    bool forceAndroidNotification = false,
+  }) {
     final bool playing = _engine.isPlaying;
     final bool buffering = _engine.isBuffering;
     final Duration currentPos = _engine.position;
     _lastBroadcastPosition = currentPos;
+
+    if (_isAndroidNative && _currentTrack != null) {
+      final DajovTrack track = _currentTrack!;
+      final Duration effectiveDuration = _resolvedDuration > Duration.zero
+          ? _resolvedDuration
+          : (_engine.duration > Duration.zero
+              ? _engine.duration
+              : track.duration);
+
+      unawaited(
+        AndroidBackgroundBridge.instance.updateMediaNotification(
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          artworkUrl: track.artworkUrl,
+          durationMs: effectiveDuration.inMilliseconds,
+          positionMs: currentPos.inMilliseconds,
+          isPlaying: playing,
+          isBuffering: buffering || forceAndroidNotification,
+        ),
+      );
+    }
 
     final AudioProcessingState processingState;
     if (completed) {
@@ -218,8 +282,6 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> onTaskRemoved() async {
-    // Si la música está pausada y el usuario cierra la tarjeta de apps recientes,
-    // limpiar el servicio y quitar la notificación; si está sonando, seguir sonando.
     if (!_engine.isPlaying) {
       await stop();
     }
@@ -228,7 +290,7 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> stop() async {
     _pausedByTransientFocusLoss = false;
-    unawaited(AndroidBackgroundBridge.instance.setPlaybackActive(false));
+    unawaited(AndroidBackgroundBridge.instance.stopMediaNotification());
     await _engine.stop();
     playbackState.add(
       playbackState.value.copyWith(
@@ -241,7 +303,8 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Future<void> dispose() async {
     AndroidBackgroundBridge.instance.onAudioInterruption = null;
-    unawaited(AndroidBackgroundBridge.instance.setPlaybackActive(false));
+    AndroidBackgroundBridge.instance.onMediaAction = null;
+    unawaited(AndroidBackgroundBridge.instance.stopMediaNotification());
     for (final StreamSubscription<dynamic> sub in _subscriptions) {
       await sub.cancel();
     }
@@ -249,48 +312,40 @@ class DajovAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 }
 
-/// Inicializa `audio_service` de forma segura en Android/iOS/macOS para controles
-/// en pantalla de bloqueo, barra de notificaciones y Bluetooth, manteniendo el
-/// servicio en primer plano activo entre cambios de canción con pantalla apagada.
+/// En Android utiliza el servicio nativo `DajovMediaPlaybackService` (MediaSession +
+/// Notification.MediaStyle + FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) sin depender del
+/// enlace de `audio_service` que falla en Flutter 3.50; en iOS/macOS mantiene `AudioService.init`.
 Future<DajovAudioHandler> initDajovAudioHandler(
   DajovMediaEngine engine,
 ) async {
-  final bool supportsNativeService = !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS ||
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    return DajovAudioHandler(
+      engine: engine,
+      isNativeServiceConnected: true,
+    );
+  }
+
+  final bool supportsAppleAudioService = !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.macOS);
 
-  if (!supportsNativeService) {
+  if (!supportsAppleAudioService) {
     return DajovAudioHandler(engine: engine);
   }
 
-  for (int attempt = 0; attempt < 2; attempt++) {
-    try {
-      return await AudioService.init<DajovAudioHandler>(
-        builder: () => DajovAudioHandler(
-          engine: engine,
-          isNativeServiceConnected: true,
-        ),
-        config: const AudioServiceConfig(
-          androidNotificationChannelId: 'com.dajov.dajov.channel.playback',
-          androidNotificationChannelName: 'Reproductor Dajov',
-          androidNotificationChannelDescription:
-              'Reproducción en segundo plano y controles en barra de notificaciones',
-          androidNotificationIcon: 'drawable/ic_stat_dajov',
-          notificationColor: Color(0xFFFF5E00),
-          androidNotificationOngoing: false,
-          androidStopForegroundOnPause: false,
-          androidNotificationClickStartsActivity: true,
-          androidResumeOnClick: true,
-          artDownscaleWidth: 512,
-          artDownscaleHeight: 512,
-        ),
-      );
-    } catch (_) {
-      if (attempt == 0) {
-        await Future<void>.delayed(const Duration(milliseconds: 350));
-      }
-    }
+  try {
+    return await AudioService.init<DajovAudioHandler>(
+      builder: () => DajovAudioHandler(
+        engine: engine,
+        isNativeServiceConnected: true,
+      ),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.dajov.dajov.channel.playback',
+        androidNotificationChannelName: 'Reproductor Dajov',
+        notificationColor: Color(0xFFFF5E00),
+      ),
+    );
+  } catch (_) {
+    return DajovAudioHandler(engine: engine);
   }
-  return DajovAudioHandler(engine: engine);
 }

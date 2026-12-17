@@ -12,6 +12,8 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
@@ -104,6 +106,15 @@ class MainActivity : AudioServiceActivity() {
 
         val bgChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, backgroundChannelName)
         backgroundChannel = bgChannel
+        val mainHandler = Handler(Looper.getMainLooper())
+        DajovMediaPlaybackService.onMediaActionListener = { action, positionMs ->
+            mainHandler.post {
+                bgChannel.invokeMethod(
+                    "onMediaAction",
+                    mapOf("action" to action, "positionMs" to positionMs)
+                )
+            }
+        }
         bgChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "moveToBackground" -> {
@@ -128,6 +139,36 @@ class MainActivity : AudioServiceActivity() {
                     } else {
                         releasePlaybackLocksAndFocus()
                     }
+                    result.success(true)
+                }
+                "updateMediaNotification" -> {
+                    val title = call.argument<String>("title") ?: "Dajov"
+                    val artist = call.argument<String>("artist") ?: ""
+                    val album = call.argument<String>("album") ?: "Dajov"
+                    val artworkUrl = call.argument<String>("artworkUrl")
+                    val durationMs = (call.argument<Number>("durationMs") ?: 0).toLong()
+                    val positionMs = (call.argument<Number>("positionMs") ?: 0).toLong()
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+                    val isBuffering = call.argument<Boolean>("isBuffering") ?: false
+                    if (isPlaying) {
+                        acquirePlaybackLocksAndFocus()
+                    }
+                    DajovMediaPlaybackService.updateState(
+                        context = applicationContext,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        artworkUrl = artworkUrl,
+                        durationMs = durationMs,
+                        positionMs = positionMs,
+                        isPlaying = isPlaying,
+                        isBuffering = isBuffering
+                    )
+                    result.success(true)
+                }
+                "stopMediaNotification" -> {
+                    releasePlaybackLocksAndFocus()
+                    DajovMediaPlaybackService.stopPlaybackService(applicationContext)
                     result.success(true)
                 }
                 else -> result.notImplemented()

@@ -4,10 +4,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 typedef AudioInterruptionCallback = void Function(String action);
+typedef MediaNotificationActionCallback = void Function(
+  String action,
+  int positionMs,
+);
 
-/// Puente ligero hacia `MainActivity.kt` en Android para gestionar
-/// `AudioFocus`, `WifiLock`, permiso de notificaciones (Android 13+) y
-/// minimizar la tarea en segundo plano sin destruir el motor multimedia.
+/// Puente nativo hacia `MainActivity.kt` y `DajovMediaPlaybackService.kt` en Android
+/// para gestionar `MediaSession`, la tarjeta multimedia en la barra de notificaciones
+/// y pantalla de bloqueo, `AudioFocus`, `WifiLock`, permiso de notificaciones y
+/// minimizado a segundo plano sin destruir el motor multimedia.
 class AndroidBackgroundBridge {
   AndroidBackgroundBridge._() {
     if (_isAndroid) {
@@ -20,6 +25,7 @@ class AndroidBackgroundBridge {
   static const MethodChannel _channel = MethodChannel('com.dajov/background');
 
   AudioInterruptionCallback? onAudioInterruption;
+  MediaNotificationActionCallback? onMediaAction;
 
   static bool get _isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -30,7 +36,21 @@ class AndroidBackgroundBridge {
       if (action != null && action.isNotEmpty) {
         onAudioInterruption?.call(action);
       }
+      return null;
     }
+
+    if (call.method == 'onMediaAction') {
+      final Object? args = call.arguments;
+      if (args is Map<Object?, Object?>) {
+        final String? action = args['action'] as String?;
+        final int posMs = (args['positionMs'] as num?)?.toInt() ?? -1;
+        if (action != null && action.isNotEmpty) {
+          onMediaAction?.call(action, posMs);
+        }
+      }
+      return null;
+    }
+
     return null;
   }
 
@@ -53,6 +73,45 @@ class AndroidBackgroundBridge {
       );
     } catch (_) {
       // Ignorar si el canal aún no está adjunto a una Activity visible.
+    }
+  }
+
+  Future<void> updateMediaNotification({
+    required String title,
+    required String artist,
+    required String album,
+    String? artworkUrl,
+    required int durationMs,
+    required int positionMs,
+    required bool isPlaying,
+    required bool isBuffering,
+  }) async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>(
+        'updateMediaNotification',
+        <String, Object?>{
+          'title': title,
+          'artist': artist,
+          'album': album,
+          'artworkUrl': artworkUrl,
+          'durationMs': durationMs,
+          'positionMs': positionMs,
+          'isPlaying': isPlaying,
+          'isBuffering': isBuffering,
+        },
+      );
+    } catch (_) {
+      // Ignorar si la Activity aún está inicializando el canal.
+    }
+  }
+
+  Future<void> stopMediaNotification() async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>('stopMediaNotification');
+    } catch (_) {
+      // Ignorar si ya fue detenido.
     }
   }
 
