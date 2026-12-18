@@ -115,11 +115,9 @@ class DajovMediaEngine with WidgetsBindingObserver {
       final VideoTrack initialVideoTrack =
           _isInBackground ? VideoTrack.no() : VideoTrack.auto();
 
-      // Arranque ultrarrápido «Audio primero»: en modo Audio abre directamente
-      // el flujo ligero de Audio HQ; en modo Video abre Video HD + Audio HQ juntos.
-      if (mode == PlaybackMode.video &&
-          localVideoUrl != null &&
-          localVideoUrl.isNotEmpty) {
+      // Precargar Video HD + Audio HQ juntos desde el inicio para que el cambio
+      // Audio <-> Video sea instantáneo (0 ms) sin recargar ni quedarse pegado.
+      if (localVideoUrl != null && localVideoUrl.isNotEmpty) {
         try {
           if (streams.isVideoMuxed) {
             await _player.open(
