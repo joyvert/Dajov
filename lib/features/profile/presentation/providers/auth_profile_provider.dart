@@ -6,6 +6,7 @@ import 'package:dajov/features/library/presentation/providers/albums_provider.da
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/data/datasources/firestore_library_sync_service.dart';
 import 'package:dajov/features/profile/data/datasources/google_desktop_oauth.dart';
+import 'package:dajov/features/profile/data/datasources/offline_account_cache.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -95,6 +96,7 @@ class AuthProfileState {
 
 class AuthProfileNotifier extends Notifier<AuthProfileState> {
   StreamSubscription<User?>? _authSubscription;
+  bool _explicitSignOut = false;
 
   @override
   AuthProfileState build() {
@@ -108,12 +110,17 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       _bindFirebaseAuth();
       final User? currentUser = FirebaseAuth.instance.currentUser;
       if (currentUser != null) {
+        final DajovUserProfile mapped = _mapFirebaseUser(currentUser);
+        unawaited(_persistAndHydrateLocal(mapped));
         return AuthProfileState(
-          profile: _mapFirebaseUser(currentUser),
+          profile: mapped,
           isFirebaseConfigured: true,
           hasResolvedInitialAuth: true,
         );
       }
+      // Restaurar de inmediato el perfil guardado en caché local si el dispositivo
+      // está sin internet o FirebaseAuth aún está iniciando.
+      unawaited(_restoreCachedOfflineProfile(isFirebaseReady: true));
       Future<void>.delayed(const Duration(milliseconds: 2200), () {
         if (ref.mounted && !state.hasResolvedInitialAuth) {
           state = state.copyWith(hasResolvedInitialAuth: true);
@@ -126,11 +133,42 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       );
     }
 
+    unawaited(_restoreCachedOfflineProfile(isFirebaseReady: false));
     return const AuthProfileState(
       profile: DajovUserProfile.localDefault,
       isFirebaseConfigured: false,
       hasResolvedInitialAuth: true,
     );
+  }
+
+  Future<void> _restoreCachedOfflineProfile({
+    required bool isFirebaseReady,
+  }) async {
+    final DajovUserProfile? cached =
+        await ref.read(offlineAccountCacheProvider).loadCachedProfile();
+    if (!ref.mounted || _explicitSignOut || cached == null) return;
+
+    // Solo aplicar el caché si FirebaseAuth no ha autenticado ya una cuenta en vivo.
+    if (!state.profile.isCloudConnected) {
+      state = state.copyWith(
+        profile: cached,
+        isFirebaseConfigured: isFirebaseReady || state.isFirebaseConfigured,
+        hasResolvedInitialAuth: true,
+      );
+    }
+    await _hydrateLocalLibraryForUid(cached.uid);
+  }
+
+  Future<void> _persistAndHydrateLocal(DajovUserProfile profile) async {
+    await ref.read(offlineAccountCacheProvider).saveCachedProfile(profile);
+    if (!ref.mounted) return;
+    await _hydrateLocalLibraryForUid(profile.uid);
+  }
+
+  Future<void> _hydrateLocalLibraryForUid(String uid) async {
+    await ref.read(albumsProvider.notifier).loadLocalForUser(uid);
+    if (!ref.mounted) return;
+    await ref.read(playerUiProvider.notifier).loadLocalFavoritesForUser(uid);
   }
 
   void _bindFirebaseAuth() {
@@ -139,6 +177,15 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       (User? user) {
         if (!ref.mounted) return;
         if (user == null) {
+          // Si el usuario NO cerró sesión manualmente y existe sesión cacheada
+          // (p. ej. al abrir la app sin internet), conservar la sesión offline.
+          if (!_explicitSignOut && state.profile.isCloudConnected) {
+            state = state.copyWith(
+              hasResolvedInitialAuth: true,
+              isAuthenticating: false,
+            );
+            return;
+          }
           state = state.copyWith(
             profile: DajovUserProfile.localDefault,
             hasResolvedInitialAuth: true,
@@ -146,6 +193,7 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
           );
           return;
         }
+        _explicitSignOut = false;
         final DajovUserProfile mapped = _mapFirebaseUser(user);
         state = state.copyWith(
           profile: mapped,
@@ -153,6 +201,7 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
           isAuthenticating: false,
           clearMessages: true,
         );
+        unawaited(_persistAndHydrateLocal(mapped));
         unawaited(syncLibraryNow());
       },
     );
@@ -404,8 +453,14 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
   }
 
   Future<void> signOut() async {
+    _explicitSignOut = true;
+    await ref.read(offlineAccountCacheProvider).clearCachedProfile();
     if (state.isFirebaseConfigured) {
-      await FirebaseAuth.instance.signOut();
+      try {
+        await FirebaseAuth.instance.signOut();
+      } catch (_) {
+        // Permitir cerrar sesión localmente incluso sin conexión.
+      }
     }
     if (!ref.mounted) return;
     ref.read(playerUiProvider.notifier).replaceFavorites(const <String>{});
@@ -428,6 +483,9 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
     }
 
     final DajovUserProfile updated = state.profile.copyWith(displayName: clean);
+    unawaited(
+      ref.read(offlineAccountCacheProvider).saveCachedProfile(updated),
+    );
     if (state.isSignedInToCloud) {
       try {
         await FirebaseAuth.instance.currentUser?.updateDisplayName(clean);
@@ -475,6 +533,11 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
             favoriteTracksById: mergedTracksDynamic.cast(),
           );
       final PlayerUiState resolvedPlayer = ref.read(playerUiProvider);
+      await ref.read(offlineAccountCacheProvider).saveFavoritesForUser(
+            uid,
+            favoriteIds: resolvedPlayer.favoriteIds,
+            tracksById: resolvedPlayer.favoriteTracksById,
+          );
       await syncService.saveFavorites(
         uid: uid,
         favoriteIds: resolvedPlayer.favoriteIds,

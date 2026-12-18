@@ -11,6 +11,7 @@ import 'package:dajov/features/player/data/engine/web_youtube_bridge.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/domain/entities/playback_enums.dart';
 import 'package:dajov/features/player/presentation/providers/player_engine_providers.dart';
+import 'package:dajov/features/profile/data/datasources/offline_account_cache.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/search/domain/entities/search_models.dart';
 import 'package:dajov/features/search/domain/repositories/media_source_repository.dart';
@@ -229,6 +230,23 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       repeatMode: PlaybackRepeatMode.all,
       favoriteIds: const <String>{},
     );
+  }
+
+  Future<void> loadLocalFavoritesForUser(String uid) async {
+    if (uid.isEmpty) return;
+    final CachedFavoritesData cached =
+        await ref.read(offlineAccountCacheProvider).loadFavoritesForUser(uid);
+    if (!ref.mounted) return;
+    if (cached.favoriteIds.isEmpty) return;
+    final Set<String> mergedIds = <String>{
+      ...state.favoriteIds,
+      ...cached.favoriteIds,
+    };
+    final Map<String, DajovTrack> mergedTracks = <String, DajovTrack>{
+      ...cached.tracksById,
+      ...state.favoriteTracksById,
+    };
+    replaceFavorites(mergedIds, favoriteTracksById: mergedTracks);
   }
 
   void replaceFavorites(
@@ -1017,6 +1035,15 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     );
 
     final AuthProfileState auth = ref.read(authProfileProvider);
+    if (auth.profile.isCloudConnected && auth.profile.uid.isNotEmpty) {
+      unawaited(
+        ref.read(offlineAccountCacheProvider).saveFavoritesForUser(
+              auth.profile.uid,
+              favoriteIds: updated,
+              tracksById: updatedTracks,
+            ),
+      );
+    }
     if (auth.isSignedInToCloud) {
       unawaited(
         ref

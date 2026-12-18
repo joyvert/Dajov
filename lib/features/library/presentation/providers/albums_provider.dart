@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dajov/features/library/data/datasources/albums_local_storage.dart';
 import 'package:dajov/features/library/domain/entities/dajov_album.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
+import 'package:dajov/features/profile/data/datasources/offline_account_cache.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,13 +85,48 @@ class AlbumsNotifier extends Notifier<AlbumsState> {
   Future<void> _hydrateUserAlbums() async {
     final AuthProfileState auth = ref.read(authProfileProvider);
     if (!auth.isSignedInToCloud) {
+      final cachedProfile =
+          await ref.read(offlineAccountCacheProvider).loadCachedProfile();
+      if (!ref.mounted) return;
+      if (cachedProfile != null) {
+        await loadLocalForUser(cachedProfile.uid);
+        return;
+      }
       state = state.copyWith(isLoaded: true);
       return;
     }
+    await loadLocalForUser(auth.profile.uid);
+    if (!ref.mounted) return;
     await syncWithCloudUser(auth.profile.uid);
   }
 
+  /// Carga instantáneamente los álbumes guardados localmente para la cuenta [uid]
+  /// (funciona 100% sin internet).
+  Future<void> loadLocalForUser(String uid) async {
+    if (uid.isEmpty) return;
+    final List<DajovAlbum> cached =
+        await ref.read(offlineAccountCacheProvider).loadAlbumsForUser(uid);
+    if (!ref.mounted) return;
+    if (cached.isEmpty) {
+      state = state.copyWith(isLoaded: true);
+      return;
+    }
+    final Set<String> seenIds = <String>{};
+    final List<DajovAlbum> merged = <DajovAlbum>[
+      for (final DajovAlbum a in state.userAlbums)
+        if (seenIds.add(a.id)) a,
+      for (final DajovAlbum a in cached)
+        if (seenIds.add(a.id)) a,
+    ];
+    state = state.copyWith(
+      userAlbums: List<DajovAlbum>.unmodifiable(merged),
+      isLoaded: true,
+    );
+  }
+
   Future<void> syncWithCloudUser(String uid) async {
+    await loadLocalForUser(uid);
+    if (!ref.mounted) return;
     final List<DajovAlbum> current = List<DajovAlbum>.from(state.userAlbums);
     for (final DajovAlbum album in current) {
       await ref
@@ -114,9 +150,12 @@ class AlbumsNotifier extends Notifier<AlbumsState> {
         userAlbums: List<DajovAlbum>.unmodifiable(merged),
         isLoaded: true,
       );
+      await ref
+          .read(offlineAccountCacheProvider)
+          .saveAlbumsForUser(uid, merged);
       return;
     } catch (_) {
-      // Conservar álbumes en memoria si falla red.
+      // Conservar álbumes cargados desde caché local si falla red.
     }
     if (!ref.mounted) return;
     state = state.copyWith(isLoaded: true);
@@ -160,7 +199,7 @@ class AlbumsNotifier extends Notifier<AlbumsState> {
 
     final List<DajovAlbum> updated = <DajovAlbum>[created, ...state.userAlbums];
     state = state.copyWith(userAlbums: updated);
-    await ref.read(albumsLocalStorageProvider).saveUserAlbums(updated);
+    await _persistUserAlbums(updated);
     _syncAlbumToFirestoreIfSignedIn(created);
     return created;
   }
@@ -187,7 +226,7 @@ class AlbumsNotifier extends Notifier<AlbumsState> {
     final List<DajovAlbum> updatedList = List<DajovAlbum>.from(state.userAlbums)
       ..[index] = updatedAlbum;
     state = state.copyWith(userAlbums: updatedList);
-    await ref.read(albumsLocalStorageProvider).saveUserAlbums(updatedList);
+    await _persistUserAlbums(updatedList);
     _syncAlbumToFirestoreIfSignedIn(updatedAlbum);
     return true;
   }
@@ -213,7 +252,7 @@ class AlbumsNotifier extends Notifier<AlbumsState> {
     final List<DajovAlbum> updatedList = List<DajovAlbum>.from(state.userAlbums)
       ..[index] = updatedAlbum;
     state = state.copyWith(userAlbums: updatedList);
-    await ref.read(albumsLocalStorageProvider).saveUserAlbums(updatedList);
+    await _persistUserAlbums(updatedList);
     _syncAlbumToFirestoreIfSignedIn(updatedAlbum);
   }
 
@@ -222,7 +261,7 @@ class AlbumsNotifier extends Notifier<AlbumsState> {
         .where((DajovAlbum a) => a.id != albumId)
         .toList(growable: false);
     state = state.copyWith(userAlbums: updatedList);
-    await ref.read(albumsLocalStorageProvider).saveUserAlbums(updatedList);
+    await _persistUserAlbums(updatedList);
 
     final AuthProfileState auth = ref.read(authProfileProvider);
     if (auth.isSignedInToCloud) {
@@ -232,6 +271,16 @@ class AlbumsNotifier extends Notifier<AlbumsState> {
             .deleteAlbum(uid: auth.profile.uid, albumId: albumId)
             .catchError((Object _) {}),
       );
+    }
+  }
+
+  Future<void> _persistUserAlbums(List<DajovAlbum> albums) async {
+    await ref.read(albumsLocalStorageProvider).saveUserAlbums(albums);
+    final AuthProfileState auth = ref.read(authProfileProvider);
+    if (auth.profile.isCloudConnected && auth.profile.uid.isNotEmpty) {
+      await ref
+          .read(offlineAccountCacheProvider)
+          .saveAlbumsForUser(auth.profile.uid, albums);
     }
   }
 

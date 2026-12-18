@@ -598,6 +598,101 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       ),
               ),
               const SizedBox(height: 22),
+              if (!kIsWeb && offlineState.downloadedTracks.isNotEmpty) ...<Widget>[
+                _LibrarySectionContainer(
+                  title:
+                      'Descargas offline (${offlineState.downloadedTracks.length})',
+                  isHighlighted: false,
+                  child: Column(
+                    children: offlineState.downloadedTracks.values
+                        .map((record) {
+                          final DajovTrack track = record.track;
+                          final List<DajovTrack> offlineQueue = offlineState
+                              .downloadedTracks.values
+                              .map((r) => r.track)
+                              .toList(growable: false);
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: InkWell(
+                              onTap: () => unawaited(
+                                ref
+                                    .read(playerUiProvider.notifier)
+                                    .selectTrack(track, queue: offlineQueue),
+                              ),
+                              borderRadius: BorderRadius.circular(18),
+                              child: DajovGlassContainer.panel(
+                                padding: const EdgeInsets.all(12),
+                                child: Row(
+                                  children: <Widget>[
+                                    TrackArtwork(
+                                      track: track,
+                                      size: 50,
+                                      borderRadius: 12,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            track.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleSmall
+                                                ?.copyWith(
+                                                  color:
+                                                      track.id == activeTrack.id
+                                                          ? DajovColors
+                                                              .cyanBright
+                                                          : DajovColors
+                                                              .textPrimary,
+                                                ),
+                                          ),
+                                          Text(
+                                            track.artist,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.offline_pin_rounded,
+                                      color: DajovColors.cyanBright,
+                                      size: 20,
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Quitar descarga offline',
+                                      onPressed: () => unawaited(
+                                        ref
+                                            .read(
+                                              offlineDownloadsProvider.notifier,
+                                            )
+                                            .removeTrackDownload(track.id),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        color: DajovColors.textSecondary,
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        })
+                        .toList(growable: false),
+                  ),
+                ),
+                const SizedBox(height: 22),
+              ],
               _LibrarySectionContainer(
                 key: _dedicationsSectionKey,
                 title: 'Dedicatorias ocultas',
