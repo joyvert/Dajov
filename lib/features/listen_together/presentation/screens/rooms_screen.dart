@@ -13,6 +13,7 @@ import 'package:dajov/features/player/presentation/providers/player_ui_provider.
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:dajov/features/profile/presentation/widgets/profile_auth_sheet.dart';
+import 'package:dajov/features/profile/presentation/widgets/user_profile_avatar.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,12 +27,14 @@ class RoomsScreen extends ConsumerStatefulWidget {
 
 class _RoomsScreenState extends ConsumerState<RoomsScreen> {
   static const List<String> _reactionEmojis = <String>[
-    '🔥',
-    '❤️',
-    '🎵',
-    '🤯',
-    '👏',
-    '✨',
+    '❤️‍🔥',
+    '😍',
+    '🥹',
+    '🎧',
+    '💃',
+    '🪩',
+    '🙌',
+    '⚡',
   ];
 
   late final TextEditingController _roomCodeController;
@@ -598,40 +601,38 @@ class _ActiveRoomDashboard extends ConsumerWidget {
                           spacing: 8,
                           runSpacing: 6,
                           children: <Widget>[
-                            if (isHost) ...<Widget>[
-                              FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: DajovColors.cyan,
-                                  foregroundColor: DajovColors.petrolDark,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 8,
-                                  ),
-                                ),
-                                onPressed: () =>
-                                    unawaited(playerNotifier.togglePlayPause()),
-                                icon: Icon(
-                                  playerState.isPlaying
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  playerState.isPlaying
-                                      ? 'Pausar sala'
-                                      : 'Reproducir sala',
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: DajovColors.cyan,
+                                foregroundColor: DajovColors.petrolDark,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
                                 ),
                               ),
-                              OutlinedButton.icon(
-                                onPressed: () =>
-                                    unawaited(playerNotifier.nextTrack()),
-                                icon: const Icon(
-                                  Icons.skip_next_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('Siguiente'),
+                              onPressed: () =>
+                                  unawaited(playerNotifier.togglePlayPause()),
+                              icon: Icon(
+                                playerState.isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                size: 18,
                               ),
-                            ],
+                              label: Text(
+                                playerState.isPlaying
+                                    ? 'Pausar sala'
+                                    : 'Reproducir sala',
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () =>
+                                  unawaited(playerNotifier.nextTrack()),
+                              icon: const Icon(
+                                Icons.skip_next_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Siguiente'),
+                            ),
                             OutlinedButton.icon(
                               onPressed: () => ref
                                   .read(navigationProvider.notifier)
@@ -687,48 +688,253 @@ class _ActiveRoomDashboard extends ConsumerWidget {
         ),
         const SizedBox(height: 16),
 
-        // Participantes conectados
+        // Participantes conectados (tarjetas modernas glassmorphism con foto grande)
         DajovGlassContainer.panel(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                'Participantes conectados (${room.participants.length})',
-                style: Theme.of(context).textTheme.titleMedium,
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Participantes conectados (${room.participants.length})',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Sala colaborativa • Todos pueden controlar la música en vivo',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(color: DajovColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: room.participants.map((RoomParticipant member) {
-                  return Chip(
-                    avatar: CircleAvatar(
-                      backgroundColor: member.isHost
-                          ? DajovColors.cyan
-                          : DajovColors.petrolHighlight,
-                      child: Icon(
-                        member.isHost
-                            ? Icons.star_rounded
-                            : Icons.headphones_rounded,
-                        size: 14,
-                        color: member.isHost
-                            ? DajovColors.petrolDark
-                            : DajovColors.cyanBright,
-                      ),
-                    ),
-                    label: Text(
-                      member.isHost
-                          ? '${member.displayName} (Host)'
-                          : member.displayName,
-                    ),
+              const SizedBox(height: 16),
+              LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints box) {
+                  final bool isCompact = box.maxWidth < 520;
+                  final double cardWidth = isCompact
+                      ? box.maxWidth
+                      : ((box.maxWidth - 14) / 2).clamp(240.0, 340.0);
+
+                  return Wrap(
+                    spacing: 14,
+                    runSpacing: 14,
+                    children: room.participants.map((RoomParticipant member) {
+                      final String currentUid =
+                          ref.watch(authProfileProvider).profile.uid;
+                      final bool isSelf = member.uid == currentUid;
+                      return _ParticipantGlassCard(
+                        participant: member,
+                        width: cardWidth,
+                        isSelf: isSelf,
+                        isRoomPlaying: room.isPlaying,
+                      );
+                    }).toList(growable: false),
                   );
-                }).toList(growable: false),
+                },
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ParticipantGlassCard extends StatelessWidget {
+  const _ParticipantGlassCard({
+    required this.participant,
+    required this.width,
+    required this.isSelf,
+    required this.isRoomPlaying,
+  });
+
+  final RoomParticipant participant;
+  final double width;
+  final bool isSelf;
+  final bool isRoomPlaying;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isHost = participant.isHost;
+
+    return SizedBox(
+      width: width,
+      child: DajovGlassContainer(
+        style: GlassStyle(
+          blurSigma: 22,
+          tintColor: isHost
+              ? DajovColors.cyan.withValues(alpha: 0.11)
+              : DajovColors.textPrimary.withValues(alpha: 0.05),
+          borderColor: isHost
+              ? DajovColors.cyan.withValues(alpha: 0.55)
+              : DajovColors.textPrimary.withValues(alpha: 0.14),
+          borderRadius: const BorderRadius.all(Radius.circular(22)),
+        ),
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: <Widget>[
+            Stack(
+              clipBehavior: Clip.none,
+              children: <Widget>[
+                UserProfileAvatar(
+                  initials: participant.initials,
+                  photoUrl: participant.photoUrl,
+                  size: 68,
+                  borderColor: isHost
+                      ? DajovColors.cyanBright
+                      : DajovColors.textPrimary.withValues(alpha: 0.28),
+                  borderWidth: isHost ? 2.2 : 1.6,
+                ),
+                Positioned(
+                  right: 1,
+                  bottom: 1,
+                  child: Container(
+                    width: 15,
+                    height: 15,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: DajovColors.success,
+                      border: Border.all(
+                        color: DajovColors.petrolDark,
+                        width: 2.2,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          participant.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      if (isSelf) ...<Widget>[
+                        const SizedBox(width: 6),
+                        Text(
+                          '(Tú)',
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelSmall
+                              ?.copyWith(
+                                color: DajovColors.cyanBright,
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (participant.email != null &&
+                      participant.email!.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 2),
+                    Text(
+                      participant.email!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: DajovColors.textSecondary),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: <Widget>[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isHost
+                              ? DajovColors.cyan.withValues(alpha: 0.2)
+                              : DajovColors.petrolElevated,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isHost
+                                ? DajovColors.cyan.withValues(alpha: 0.55)
+                                : DajovColors.hairlineBorder,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              isHost
+                                  ? Icons.star_rounded
+                                  : Icons.headphones_rounded,
+                              size: 12,
+                              color: DajovColors.cyanBright,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isHost ? 'Anfitrión' : 'Invitado',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: DajovColors.cyanBright,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: DajovColors.petrolDark.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: DajovColors.hairlineBorder),
+                        ),
+                        child: Text(
+                          isRoomPlaying ? 'En vivo' : 'En pausa',
+                          style: Theme.of(context)
+                              .textTheme
+                              .labelSmall
+                              ?.copyWith(
+                                color: isRoomPlaying
+                                    ? DajovColors.success
+                                    : DajovColors.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

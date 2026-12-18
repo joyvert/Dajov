@@ -6,6 +6,7 @@ class DajovUserProfile {
     required this.uid,
     required this.email,
     required this.displayName,
+    this.photoUrl,
     this.isAnonymous = false,
     this.isCloudConnected = false,
   });
@@ -21,8 +22,11 @@ class DajovUserProfile {
   final String uid;
   final String email;
   final String displayName;
+  final String? photoUrl;
   final bool isAnonymous;
   final bool isCloudConnected;
+
+  bool get hasPhoto => photoUrl != null && photoUrl!.trim().isNotEmpty;
 
   String get initials {
     final String source =
@@ -35,6 +39,8 @@ class DajovUserProfile {
     String? uid,
     String? email,
     String? displayName,
+    String? photoUrl,
+    bool clearPhoto = false,
     bool? isAnonymous,
     bool? isCloudConnected,
   }) {
@@ -42,6 +48,7 @@ class DajovUserProfile {
       uid: uid ?? this.uid,
       email: email ?? this.email,
       displayName: displayName ?? this.displayName,
+      photoUrl: clearPhoto ? null : (photoUrl ?? this.photoUrl),
       isAnonymous: isAnonymous ?? this.isAnonymous,
       isCloudConnected: isCloudConnected ?? this.isCloudConnected,
     );
@@ -54,11 +61,18 @@ class DajovUserProfile {
         other.uid == uid &&
         other.email == email &&
         other.displayName == displayName &&
+        other.photoUrl == photoUrl &&
         other.isAnonymous == isAnonymous &&
         other.isCloudConnected == isCloudConnected;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(uid, email, displayName, isAnonymous, isCloudConnected);
+  int get hashCode => Object.hash(
+        uid,
+        email,
+        displayName,
+        photoUrl,
+        isAnonymous,
+        isCloudConnected,
+      );
 }

@@ -30,10 +30,32 @@ class FirestoreLibrarySyncService {
         'uid': profile.uid,
         'email': profile.email,
         'displayName': profile.displayName,
+        if (profile.photoUrl != null) 'photoUrl': profile.photoUrl,
         'updatedAt': FieldValue.serverTimestamp(),
       },
       SetOptions(merge: true),
     );
+  }
+
+  Future<({String? displayName, String? photoUrl})> fetchProfileExtras(
+    String uid,
+  ) async {
+    try {
+      final DocumentSnapshot<Map<String, dynamic>> snapshot =
+          await _userDoc(uid).get();
+      final Map<String, dynamic>? data = snapshot.data();
+      if (data == null) {
+        return (displayName: null, photoUrl: null);
+      }
+      final String? name = (data['displayName'] as String?)?.trim();
+      final String? photo = (data['photoUrl'] as String?)?.trim();
+      return (
+        displayName: (name != null && name.isNotEmpty) ? name : null,
+        photoUrl: (photo != null && photo.isNotEmpty) ? photo : null,
+      );
+    } catch (_) {
+      return (displayName: null, photoUrl: null);
+    }
   }
 
   Future<void> saveFavorites({

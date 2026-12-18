@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dajov/app/navigation/app_destination.dart';
 import 'package:dajov/app/navigation/navigation_provider.dart';
@@ -13,9 +14,11 @@ import 'package:dajov/features/offline/presentation/providers/offline_downloads_
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
+import 'package:dajov/features/profile/presentation/widgets/user_profile_avatar.dart';
 import 'package:dajov/features/search/presentation/providers/search_providers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Avatar circular con la inicial de la cuenta iniciada (Azul Eléctrico)
@@ -53,47 +56,31 @@ class AccountAvatarButton extends ConsumerWidget {
           child: Stack(
             clipBehavior: Clip.none,
             children: <Widget>[
-              Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: isSignedIn ? DajovColors.cyanGlowGradient : null,
-                  color: isSignedIn ? null : DajovColors.petrolElevated,
-                  border: Border.all(
-                    color: isSignedIn
-                        ? DajovColors.textPrimary.withValues(alpha: 0.35)
-                        : DajovColors.glassBorder,
-                    width: 1.4,
+              if (isSignedIn)
+                UserProfileAvatar(
+                  initials: profile.initials,
+                  photoUrl: profile.photoUrl,
+                  size: size,
+                )
+              else
+                Container(
+                  width: size,
+                  height: size,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: DajovColors.petrolElevated,
+                    border: Border.all(
+                      color: DajovColors.glassBorder,
+                      width: 1.4,
+                    ),
                   ),
-                  boxShadow: isSignedIn
-                      ? <BoxShadow>[
-                          BoxShadow(
-                            color: DajovColors.cyan.withValues(alpha: 0.42),
-                            blurRadius: 14,
-                            offset: const Offset(0, 3),
-                          ),
-                        ]
-                      : null,
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.settings_rounded,
+                    color: DajovColors.textPrimary,
+                    size: size * 0.54,
+                  ),
                 ),
-                alignment: Alignment.center,
-                child: isSignedIn
-                    ? Text(
-                        profile.initials,
-                        style:
-                            Theme.of(context).textTheme.titleMedium?.copyWith(
-                                  color: DajovColors.textPrimary,
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: size * 0.44,
-                                  height: 1,
-                                ),
-                      )
-                    : Icon(
-                        Icons.settings_rounded,
-                        color: DajovColors.textPrimary,
-                        size: size * 0.54,
-                      ),
-              ),
               if (hasUpdate)
                 Positioned(
                   top: -1,
@@ -144,6 +131,35 @@ class _ProfileAuthSheet extends ConsumerStatefulWidget {
 }
 
 class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
+  final ImagePicker _imagePicker = ImagePicker();
+
+  Future<void> _pickAndUpdateProfilePhoto() async {
+    try {
+      final XFile? picked = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 320,
+        maxHeight: 320,
+        imageQuality: 78,
+      );
+      if (picked == null || !mounted) return;
+      final Uint8List bytes = await picked.readAsBytes();
+      if (bytes.isEmpty || !mounted) return;
+      final String dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      await ref.read(authProfileProvider.notifier).updateProfilePhoto(dataUri);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: DajovColors.petrolElevated,
+          content: Text(
+            'No se pudo cargar la foto seleccionada.',
+            style: TextStyle(color: DajovColors.textPrimary),
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _openEditUsernameDialog(String currentName) async {
     final TextEditingController controller =
         TextEditingController(text: currentName);
@@ -357,47 +373,61 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                 const SizedBox(height: 16),
                 Row(
                   children: <Widget>[
-                    Container(
-                      width: 52,
-                      height: 52,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: authState.isSignedInToCloud
-                            ? DajovColors.cyanGlowGradient
-                            : null,
-                        color: authState.isSignedInToCloud
-                            ? null
-                            : DajovColors.petrolElevated,
-                        border: authState.isSignedInToCloud
-                            ? null
-                            : Border.all(color: DajovColors.glassBorder),
-                        boxShadow: authState.isSignedInToCloud
-                            ? <BoxShadow>[
-                                BoxShadow(
-                                  color: DajovColors.cyan.withValues(alpha: 0.4),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ]
-                            : null,
-                      ),
-                      alignment: Alignment.center,
-                      child: authState.isSignedInToCloud
-                          ? Text(
-                              authState.profile.initials,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleLarge
-                                  ?.copyWith(
-                                    color: DajovColors.textPrimary,
-                                    fontWeight: FontWeight.w800,
-                                  ),
+                    GestureDetector(
+                      onTap: authState.isSignedInToCloud
+                          ? () => unawaited(_pickAndUpdateProfilePhoto())
+                          : null,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: <Widget>[
+                          if (authState.isSignedInToCloud)
+                            UserProfileAvatar(
+                              initials: authState.profile.initials,
+                              photoUrl: authState.profile.photoUrl,
+                              size: 56,
                             )
-                          : const Icon(
-                              Icons.settings_rounded,
-                              color: DajovColors.textPrimary,
-                              size: 26,
+                          else
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: DajovColors.petrolElevated,
+                                border: Border.all(
+                                  color: DajovColors.glassBorder,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.settings_rounded,
+                                color: DajovColors.textPrimary,
+                                size: 26,
+                              ),
                             ),
+                          if (authState.isSignedInToCloud)
+                            Positioned(
+                              right: -2,
+                              bottom: -2,
+                              child: Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: DajovColors.cyan,
+                                  border: Border.all(
+                                    color: DajovColors.petrolDark,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.camera_alt_rounded,
+                                  size: 12,
+                                  color: DajovColors.petrolDark,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -531,6 +561,13 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                 ],
                 const SizedBox(height: 18),
                 if (authState.isSignedInToCloud) ...<Widget>[
+                  _AccountOptionTile(
+                    icon: Icons.photo_camera_rounded,
+                    title: 'Cambiar foto de perfil',
+                    subtitle: 'Elige una foto de tu galería para tu perfil y salas',
+                    onTap: () => unawaited(_pickAndUpdateProfilePhoto()),
+                  ),
+                  const SizedBox(height: 8),
                   _AccountOptionTile(
                     icon: Icons.edit_rounded,
                     title: 'Cambiar nombre de usuario',

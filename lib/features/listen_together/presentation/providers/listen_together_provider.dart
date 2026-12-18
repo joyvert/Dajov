@@ -92,6 +92,7 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
   StreamSubscription<FloatingReaction>? _reactionsSubscription;
   final List<Timer> _reactionCleanupTimers = <Timer>[];
   bool _isApplyingRemoteSync = false;
+  int _lastLocalBroadcastAtMs = 0;
 
   @override
   ListenTogetherState build() {
@@ -120,6 +121,8 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
           await ref.read(listenTogetherRepositoryProvider).createRoom(
                 hostId: profile.uid,
                 hostName: profile.displayName,
+                hostEmail: profile.email,
+                hostPhotoUrl: profile.photoUrl,
                 initialTrack: player.currentTrack,
                 isPlaying: player.isPlaying,
                 position: player.position,
@@ -132,7 +135,7 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
         isHost: true,
         isConnecting: false,
       );
-      _subscribeToRoom(room.code, isHost: true);
+      _subscribeToRoom(room.code);
     } catch (_) {
       if (!ref.mounted) return;
       state = state.copyWith(
@@ -154,6 +157,8 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
                 roomCode: code,
                 userId: profile.uid,
                 displayName: profile.displayName,
+                email: profile.email,
+                photoUrl: profile.photoUrl,
               );
 
       if (!ref.mounted) return;
@@ -171,7 +176,7 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
         isHost: isHost,
         isConnecting: false,
       );
-      _subscribeToRoom(joined.code, isHost: isHost);
+      _subscribeToRoom(joined.code);
       if (!isHost) {
         await _applyRemoteStateToLocalPlayer(joined);
       }
@@ -209,8 +214,8 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
     }
   }
 
-  /// Llamado desde `PlayerUiNotifier` cuando el anfitrión cambia pista,
-  /// reproduce, pausa, hace seek o alterna Audio/Video.
+  /// Llamado desde `PlayerUiNotifier` cuando cualquier participante de la sala
+  /// colaborativa cambia pista, reproduce, pausa, hace seek o alterna Audio/Video.
   Future<void> broadcastHostPlayback({
     required DajovTrack track,
     required bool isPlaying,
@@ -218,7 +223,19 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
     required PlaybackMode mode,
   }) async {
     final ListenRoom? room = state.activeRoom;
-    if (room == null || !state.isHost || _isApplyingRemoteSync) return;
+    if (room == null || _isApplyingRemoteSync) return;
+
+    final DajovUserProfile profile = ref.read(authProfileProvider).profile;
+    _lastLocalBroadcastAtMs = DateTime.now().millisecondsSinceEpoch;
+
+    final RoomParticipant me = RoomParticipant(
+      uid: profile.uid,
+      displayName: profile.displayName,
+      email: profile.email,
+      photoUrl: profile.photoUrl,
+      isHost: room.hostId == profile.uid,
+      joinedAtMs: _lastLocalBroadcastAtMs,
+    );
 
     try {
       await ref.read(listenTogetherRepositoryProvider).syncPlayback(
@@ -227,6 +244,8 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
             isPlaying: isPlaying,
             position: position,
             playbackMode: mode,
+            updatedByUid: profile.uid,
+            updaterParticipant: me,
           );
     } catch (_) {
       // Mantener reproducción local fluida ante microcortes de red.
@@ -249,7 +268,7 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
     }
   }
 
-  void _subscribeToRoom(String roomCode, {required bool isHost}) {
+  void _subscribeToRoom(String roomCode) {
     unawaited(_cancelRoomStreams());
     final ListenTogetherRepository repository =
         ref.read(listenTogetherRepositoryProvider);
@@ -267,7 +286,12 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
           return;
         }
         state = state.copyWith(activeRoom: room);
-        if (!isHost) {
+
+        final String myUid = ref.read(authProfileProvider).profile.uid;
+        final int nowMs = DateTime.now().millisecondsSinceEpoch;
+        final bool isOwnRecentEcho = room.lastUpdatedBy == myUid &&
+            (nowMs - _lastLocalBroadcastAtMs) < 2800;
+        if (!isOwnRecentEcho && room.lastUpdatedBy != myUid) {
           unawaited(_applyRemoteStateToLocalPlayer(room));
         }
       },
@@ -307,15 +331,19 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
           ref.read(playerUiProvider.notifier);
       final Duration targetPosition = room.computeSyncedPosition();
 
-      // 1. Cambio de pista sincronizado
-      if (localPlayer.currentTrack.id != room.track.id) {
+      // 1. Cambio de pista sincronizado (o primera carga si aún no hay stream activo)
+      if (localPlayer.currentTrack.id != room.track.id ||
+          !localPlayer.hasActiveStream) {
         await playerNotifier.selectTrack(
           room.track,
           preferredMode: room.playbackMode,
         );
-        playerNotifier.seekTo(targetPosition);
-        if (!room.isPlaying && ref.read(playerUiProvider).isPlaying) {
-          await playerNotifier.togglePlayPause();
+        final Duration syncedPos = room.computeSyncedPosition();
+        if (syncedPos > const Duration(milliseconds: 800)) {
+          playerNotifier.seekTo(syncedPos);
+        }
+        if (!room.isPlaying) {
+          await playerNotifier.setPlayingState(false);
         }
         return;
       }
@@ -334,9 +362,9 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
         playerNotifier.seekTo(targetPosition);
       }
 
-      // 4. Estado Play/Pause sincronizado
+      // 4. Estado Play/Pause sincronizado de forma explícita (nunca toggle ciego)
       if (ref.read(playerUiProvider).isPlaying != room.isPlaying) {
-        await playerNotifier.togglePlayPause();
+        await playerNotifier.setPlayingState(room.isPlaying);
       }
     } finally {
       _isApplyingRemoteSync = false;

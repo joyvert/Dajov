@@ -9,18 +9,30 @@ class RoomParticipant {
     required this.displayName,
     required this.isHost,
     required this.joinedAtMs,
+    this.email,
+    this.photoUrl,
   });
 
   final String uid;
   final String displayName;
   final bool isHost;
   final int joinedAtMs;
+  final String? email;
+  final String? photoUrl;
+
+  String get initials {
+    final String src = displayName.trim();
+    if (src.isEmpty) return 'D';
+    return src[0].toUpperCase();
+  }
 
   Map<String, Object?> toMap() => <String, Object?>{
         'uid': uid,
         'displayName': displayName,
         'isHost': isHost,
         'joinedAtMs': joinedAtMs,
+        if (email != null && email!.isNotEmpty) 'email': email,
+        if (photoUrl != null && photoUrl!.isNotEmpty) 'photoUrl': photoUrl,
       };
 
   factory RoomParticipant.fromMap(String key, Map<dynamic, dynamic> map) {
@@ -29,6 +41,8 @@ class RoomParticipant {
       displayName: (map['displayName'] as String?) ?? 'Oyente',
       isHost: (map['isHost'] as bool?) ?? false,
       joinedAtMs: (map['joinedAtMs'] as num?)?.toInt() ?? 0,
+      email: map['email'] as String?,
+      photoUrl: map['photoUrl'] as String?,
     );
   }
 
@@ -39,11 +53,14 @@ class RoomParticipant {
         other.uid == uid &&
         other.displayName == displayName &&
         other.isHost == isHost &&
-        other.joinedAtMs == joinedAtMs;
+        other.joinedAtMs == joinedAtMs &&
+        other.email == email &&
+        other.photoUrl == photoUrl;
   }
 
   @override
-  int get hashCode => Object.hash(uid, displayName, isHost, joinedAtMs);
+  int get hashCode =>
+      Object.hash(uid, displayName, isHost, joinedAtMs, email, photoUrl);
 }
 
 @immutable
@@ -92,6 +109,7 @@ class ListenRoom {
     required this.playbackMode,
     required this.updatedAtMs,
     required this.participants,
+    this.lastUpdatedBy,
   });
 
   final String code;
@@ -103,6 +121,7 @@ class ListenRoom {
   final PlaybackMode playbackMode;
   final int updatedAtMs;
   final List<RoomParticipant> participants;
+  final String? lastUpdatedBy;
 
   /// Calcula la posición exacta compensando el tiempo transcurrido desde
   /// la última actualización del servidor cuando la sala está reproduciendo.
@@ -132,6 +151,7 @@ class ListenRoom {
     PlaybackMode? playbackMode,
     int? updatedAtMs,
     List<RoomParticipant>? participants,
+    String? lastUpdatedBy,
   }) {
     return ListenRoom(
       code: code ?? this.code,
@@ -143,6 +163,7 @@ class ListenRoom {
       playbackMode: playbackMode ?? this.playbackMode,
       updatedAtMs: updatedAtMs ?? this.updatedAtMs,
       participants: participants ?? this.participants,
+      lastUpdatedBy: lastUpdatedBy ?? this.lastUpdatedBy,
     );
   }
 
@@ -219,6 +240,7 @@ class ListenRoom {
       playbackMode: parsedMode,
       updatedAtMs: (map['updatedAtMs'] as num?)?.toInt() ?? 0,
       participants: List<RoomParticipant>.unmodifiable(parsedParticipants),
+      lastUpdatedBy: map['lastUpdatedBy'] as String?,
     );
   }
 
@@ -234,6 +256,7 @@ class ListenRoom {
         other.positionMs == positionMs &&
         other.playbackMode == playbackMode &&
         other.updatedAtMs == updatedAtMs &&
+        other.lastUpdatedBy == lastUpdatedBy &&
         listEquals(other.participants, participants);
   }
 
@@ -247,6 +270,7 @@ class ListenRoom {
         positionMs,
         playbackMode,
         updatedAtMs,
+        lastUpdatedBy,
         Object.hashAll(participants),
       );
 }

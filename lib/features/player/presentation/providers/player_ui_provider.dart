@@ -705,12 +705,52 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       return;
     }
 
-    if (state.isPlaying) {
-      await engine.pause();
-    } else {
+    final bool targetPlaying = !state.isPlaying;
+    if (targetPlaying) {
       await engine.play();
+    } else {
+      await engine.pause();
     }
-    _broadcastToListenRoomIfHost(overridePlaying: !state.isPlaying);
+    _broadcastToListenRoomIfHost(overridePlaying: targetPlaying);
+  }
+
+  /// Establece explícitamente reproducción o pausa sin invertir el estado
+  /// (usado al recibir sincronización remota de una sala colaborativa).
+  Future<void> setPlayingState(bool shouldPlay) async {
+    if (_useWebYouTube) {
+      if (!state.hasActiveStream) {
+        if (!shouldPlay) return;
+        await selectTrack(state.currentTrack);
+        return;
+      }
+      if (shouldPlay) {
+        _webLoadStartedAt = DateTime.now();
+        WebYouTubeBridge.instance.play();
+        state = state.copyWith(isPlaying: true);
+      } else {
+        WebYouTubeBridge.instance.pause();
+        state = state.copyWith(isPlaying: false, isBuffering: false);
+      }
+      return;
+    }
+
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine == null) {
+      state = state.copyWith(isPlaying: shouldPlay);
+      return;
+    }
+
+    if (!state.hasActiveStream) {
+      if (!shouldPlay) return;
+      await selectTrack(state.currentTrack);
+      return;
+    }
+
+    if (shouldPlay) {
+      await engine.play();
+    } else {
+      await engine.pause();
+    }
   }
 
   /// Switch instantáneo Audio HD <-> Video HD manteniendo el mismo segundo exacto.
@@ -1087,7 +1127,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
   void _broadcastToListenRoomIfHost({bool? overridePlaying}) {
     final ListenTogetherState roomState = ref.read(listenTogetherProvider);
-    if (!roomState.isInRoom || !roomState.isHost) return;
+    if (!roomState.isInRoom) return;
 
     unawaited(
       ref.read(listenTogetherProvider.notifier).broadcastHostPlayback(

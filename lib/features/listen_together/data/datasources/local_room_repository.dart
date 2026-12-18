@@ -44,6 +44,8 @@ class LocalRoomRepository implements ListenTogetherRepository {
   Future<ListenRoom> createRoom({
     required String hostId,
     required String hostName,
+    String? hostEmail,
+    String? hostPhotoUrl,
     required DajovTrack initialTrack,
     required bool isPlaying,
     required Duration position,
@@ -60,10 +62,13 @@ class LocalRoomRepository implements ListenTogetherRepository {
       positionMs: position.inMilliseconds,
       playbackMode: playbackMode,
       updatedAtMs: now,
+      lastUpdatedBy: hostId,
       participants: <RoomParticipant>[
         RoomParticipant(
           uid: hostId,
           displayName: hostName,
+          email: hostEmail,
+          photoUrl: hostPhotoUrl,
           isHost: true,
           joinedAtMs: now,
         ),
@@ -79,6 +84,8 @@ class LocalRoomRepository implements ListenTogetherRepository {
     required String roomCode,
     required String userId,
     required String displayName,
+    String? email,
+    String? photoUrl,
   }) async {
     final String normalized = roomCode.trim().toUpperCase();
     final ListenRoom? existing = _rooms[normalized];
@@ -90,6 +97,8 @@ class LocalRoomRepository implements ListenTogetherRepository {
       RoomParticipant(
         uid: userId,
         displayName: displayName,
+        email: email,
+        photoUrl: photoUrl,
         isHost: existing.hostId == userId,
         joinedAtMs: now,
       ),
@@ -121,16 +130,28 @@ class LocalRoomRepository implements ListenTogetherRepository {
     required bool isPlaying,
     required Duration position,
     required PlaybackMode playbackMode,
+    required String updatedByUid,
+    RoomParticipant? updaterParticipant,
   }) async {
     final String normalized = roomCode.trim().toUpperCase();
     final ListenRoom? current = _rooms[normalized];
     if (current == null) return;
+
+    final List<RoomParticipant> nextParticipants = updaterParticipant == null
+        ? current.participants
+        : <RoomParticipant>[
+            ...current.participants
+                .where((RoomParticipant p) => p.uid != updaterParticipant.uid),
+            updaterParticipant,
+          ];
 
     final ListenRoom updated = current.copyWith(
       track: track,
       isPlaying: isPlaying,
       positionMs: position.inMilliseconds,
       playbackMode: playbackMode,
+      lastUpdatedBy: updatedByUid,
+      participants: nextParticipants,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
     _rooms[normalized] = updated;

@@ -6,6 +6,8 @@ abstract interface class ListenTogetherRepository {
   Future<ListenRoom> createRoom({
     required String hostId,
     required String hostName,
+    String? hostEmail,
+    String? hostPhotoUrl,
     required DajovTrack initialTrack,
     required bool isPlaying,
     required Duration position,
@@ -16,6 +18,8 @@ abstract interface class ListenTogetherRepository {
     required String roomCode,
     required String userId,
     required String displayName,
+    String? email,
+    String? photoUrl,
   });
 
   Stream<ListenRoom?> watchRoom(String roomCode);
@@ -28,6 +32,8 @@ abstract interface class ListenTogetherRepository {
     required bool isPlaying,
     required Duration position,
     required PlaybackMode playbackMode,
+    required String updatedByUid,
+    RoomParticipant? updaterParticipant,
   });
 
   Future<void> sendReaction({

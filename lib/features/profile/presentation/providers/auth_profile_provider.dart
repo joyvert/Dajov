@@ -503,6 +503,32 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
     );
   }
 
+  Future<void> updateProfilePhoto(String? photoUrl) async {
+    final DajovUserProfile updated = (photoUrl == null || photoUrl.isEmpty)
+        ? state.profile.copyWith(clearPhoto: true)
+        : state.profile.copyWith(photoUrl: photoUrl);
+
+    unawaited(
+      ref.read(offlineAccountCacheProvider).saveCachedProfile(updated),
+    );
+    if (state.isSignedInToCloud) {
+      try {
+        await ref.read(firestoreLibrarySyncProvider).upsertProfile(updated);
+      } catch (_) {
+        // Conservar en caché local si está offline.
+      }
+    }
+
+    if (!ref.mounted) return;
+    state = state.copyWith(
+      profile: updated,
+      statusMessage: photoUrl == null
+          ? 'Foto de perfil restaurada.'
+          : 'Foto de perfil actualizada.',
+      errorMessage: null,
+    );
+  }
+
   void updateLocalDisplayName(String displayName) {
     unawaited(updateDisplayName(displayName));
   }
@@ -515,6 +541,26 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       final FirestoreLibrarySyncService syncService =
           ref.read(firestoreLibrarySyncProvider);
       final String uid = state.profile.uid;
+
+      // 0. Restaurar foto y nombre personalizados guardados en Firestore
+      final ({String? displayName, String? photoUrl}) remoteProfile =
+          await syncService.fetchProfileExtras(uid);
+      if (ref.mounted &&
+          (remoteProfile.photoUrl != null ||
+              remoteProfile.displayName != null)) {
+        final DajovUserProfile mergedProfile = state.profile.copyWith(
+          displayName: remoteProfile.displayName ?? state.profile.displayName,
+          photoUrl: remoteProfile.photoUrl ?? state.profile.photoUrl,
+        );
+        if (mergedProfile != state.profile) {
+          state = state.copyWith(profile: mergedProfile);
+          unawaited(
+            ref.read(offlineAccountCacheProvider).saveCachedProfile(
+                  mergedProfile,
+                ),
+          );
+        }
+      }
 
       // 1. Sincronizar favoritos de la cuenta del usuario en Firestore
       final CloudFavoritesSnapshot remoteFavorites =
@@ -574,6 +620,9 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       uid: user.uid,
       email: email,
       displayName: name,
+      photoUrl: (user.photoURL != null && user.photoURL!.trim().isNotEmpty)
+          ? user.photoURL!.trim()
+          : null,
       isAnonymous: user.isAnonymous,
       isCloudConnected: true,
     );

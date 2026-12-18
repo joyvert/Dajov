@@ -32,6 +32,8 @@ class FirebaseRealtimeRoomRepository implements ListenTogetherRepository {
   Future<ListenRoom> createRoom({
     required String hostId,
     required String hostName,
+    String? hostEmail,
+    String? hostPhotoUrl,
     required DajovTrack initialTrack,
     required bool isPlaying,
     required Duration position,
@@ -44,6 +46,8 @@ class FirebaseRealtimeRoomRepository implements ListenTogetherRepository {
     final RoomParticipant hostParticipant = RoomParticipant(
       uid: hostId,
       displayName: hostName,
+      email: hostEmail,
+      photoUrl: hostPhotoUrl,
       isHost: true,
       joinedAtMs: nowMs,
     );
@@ -56,6 +60,7 @@ class FirebaseRealtimeRoomRepository implements ListenTogetherRepository {
       'isPlaying': isPlaying,
       'positionMs': position.inMilliseconds,
       'playbackMode': playbackMode.name,
+      'lastUpdatedBy': hostId,
       'updatedAtMs': ServerValue.timestamp,
       'participants': <String, Object?>{
         hostId: hostParticipant.toMap(),
@@ -73,6 +78,7 @@ class FirebaseRealtimeRoomRepository implements ListenTogetherRepository {
       positionMs: position.inMilliseconds,
       playbackMode: playbackMode,
       updatedAtMs: nowMs,
+      lastUpdatedBy: hostId,
       participants: <RoomParticipant>[hostParticipant],
     );
   }
@@ -82,6 +88,8 @@ class FirebaseRealtimeRoomRepository implements ListenTogetherRepository {
     required String roomCode,
     required String userId,
     required String displayName,
+    String? email,
+    String? photoUrl,
   }) async {
     final String normalizedCode = roomCode.trim().toUpperCase();
     final DatabaseReference ref = _roomRef(normalizedCode);
@@ -95,6 +103,8 @@ class FirebaseRealtimeRoomRepository implements ListenTogetherRepository {
     final RoomParticipant participant = RoomParticipant(
       uid: userId,
       displayName: displayName,
+      email: email,
+      photoUrl: photoUrl,
       isHost: raw['hostId'] == userId,
       joinedAtMs: nowMs,
     );
@@ -157,14 +167,22 @@ class FirebaseRealtimeRoomRepository implements ListenTogetherRepository {
     required bool isPlaying,
     required Duration position,
     required PlaybackMode playbackMode,
+    required String updatedByUid,
+    RoomParticipant? updaterParticipant,
   }) async {
-    await _roomRef(roomCode).update(<String, Object?>{
+    final Map<String, Object?> payload = <String, Object?>{
       'track': ListenRoom.encodeTrack(track),
       'isPlaying': isPlaying,
       'positionMs': position.inMilliseconds,
       'playbackMode': playbackMode.name,
+      'lastUpdatedBy': updatedByUid,
       'updatedAtMs': ServerValue.timestamp,
-    });
+    };
+    if (updaterParticipant != null) {
+      payload['participants/${updaterParticipant.uid}'] =
+          updaterParticipant.toMap();
+    }
+    await _roomRef(roomCode).update(payload);
   }
 
   @override

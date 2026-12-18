@@ -37,12 +37,15 @@ class OfflineAccountCache {
       final String email = (decoded['email'] as String?)?.trim() ?? '';
       final String displayName =
           (decoded['displayName'] as String?)?.trim() ?? '';
+      final String? photoUrl = (decoded['photoUrl'] as String?)?.trim();
       if (uid.isEmpty || email.isEmpty) return null;
 
       return DajovUserProfile(
         uid: uid,
         email: email,
         displayName: displayName.isNotEmpty ? displayName : 'Usuario Dajov',
+        photoUrl:
+            (photoUrl != null && photoUrl.isNotEmpty) ? photoUrl : null,
         isAnonymous: false,
         isCloudConnected: true,
       );
@@ -59,6 +62,7 @@ class OfflineAccountCache {
         'uid': profile.uid,
         'email': profile.email,
         'displayName': profile.displayName,
+        'photoUrl': profile.photoUrl,
       };
       await prefs.setString(_profileKey, jsonEncode(payload));
     } catch (_) {
