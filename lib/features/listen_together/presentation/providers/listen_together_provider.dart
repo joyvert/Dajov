@@ -9,6 +9,7 @@ import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -86,20 +87,42 @@ class ListenTogetherState {
 }
 
 class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
-  static const int _driftThresholdMs = 1600;
+  static const int _driftThresholdMs = 450;
 
   StreamSubscription<ListenRoom?>? _roomSubscription;
   StreamSubscription<FloatingReaction>? _reactionsSubscription;
+  StreamSubscription<DatabaseEvent>? _serverOffsetSubscription;
   final List<Timer> _reactionCleanupTimers = <Timer>[];
   bool _isApplyingRemoteSync = false;
   int _lastLocalBroadcastAtMs = 0;
+  int _serverTimeOffsetMs = 0;
+
+  int get _syncedNowEpochMs =>
+      DateTime.now().millisecondsSinceEpoch + _serverTimeOffsetMs;
 
   @override
   ListenTogetherState build() {
     final bool isCloud = ref.watch(firebaseReadyProvider);
 
+    if (isCloud) {
+      try {
+        _serverOffsetSubscription = FirebaseDatabase.instance
+            .ref('.info/serverTimeOffset')
+            .onValue
+            .listen((DatabaseEvent event) {
+          final Object? val = event.snapshot.value;
+          if (val is num) {
+            _serverTimeOffsetMs = val.toInt();
+          }
+        });
+      } catch (_) {
+        // Usar reloj local si RTDB aún no emite offset.
+      }
+    }
+
     ref.onDispose(() {
       unawaited(_cancelRoomStreams());
+      unawaited(_serverOffsetSubscription?.cancel());
       for (final Timer timer in _reactionCleanupTimers) {
         timer.cancel();
       }
@@ -329,7 +352,6 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
       final PlayerUiState localPlayer = ref.read(playerUiProvider);
       final PlayerUiNotifier playerNotifier =
           ref.read(playerUiProvider.notifier);
-      final Duration targetPosition = room.computeSyncedPosition();
 
       // 1. Cambio de pista sincronizado (o primera carga si aún no hay stream activo)
       if (localPlayer.currentTrack.id != room.track.id ||
@@ -338,12 +360,26 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
           room.track,
           preferredMode: room.playbackMode,
         );
-        final Duration syncedPos = room.computeSyncedPosition();
-        if (syncedPos > const Duration(milliseconds: 800)) {
+        final Duration syncedPos =
+            room.computeSyncedPosition(nowEpochMs: _syncedNowEpochMs);
+        if (syncedPos > const Duration(milliseconds: 350)) {
           playerNotifier.seekTo(syncedPos);
         }
         if (!room.isPlaying) {
           await playerNotifier.setPlayingState(false);
+        } else {
+          // Re-ajuste fino tras estabilizar el buffer para compensar el tiempo de carga.
+          await Future<void>.delayed(const Duration(milliseconds: 320));
+          if (!ref.mounted) return;
+          final Duration postBufferTarget =
+              room.computeSyncedPosition(nowEpochMs: _syncedNowEpochMs);
+          final int postDriftMs =
+              (ref.read(playerUiProvider).position - postBufferTarget)
+                  .abs()
+                  .inMilliseconds;
+          if (postDriftMs > _driftThresholdMs) {
+            playerNotifier.seekTo(postBufferTarget);
+          }
         }
         return;
       }
@@ -353,13 +389,14 @@ class ListenTogetherNotifier extends Notifier<ListenTogetherState> {
         await playerNotifier.togglePlaybackMode();
       }
 
-      // 3. Compensación de deriva (solo busca si difiere > 1.6s)
-      final int driftMs =
-          (ref.read(playerUiProvider).position - targetPosition)
-              .abs()
-              .inMilliseconds;
+      // 3. Compensación fina de deriva (corrige si difiere > 450 ms)
+      final Duration liveTarget =
+          room.computeSyncedPosition(nowEpochMs: _syncedNowEpochMs);
+      final int driftMs = (ref.read(playerUiProvider).position - liveTarget)
+          .abs()
+          .inMilliseconds;
       if (driftMs > _driftThresholdMs) {
-        playerNotifier.seekTo(targetPosition);
+        playerNotifier.seekTo(liveTarget);
       }
 
       // 4. Estado Play/Pause sincronizado de forma explícita (nunca toggle ciego)

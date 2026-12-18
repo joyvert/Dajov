@@ -598,7 +598,6 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       state = state.copyWith(
         isSyncingCloud: false,
         lastSyncedAt: DateTime.now(),
-        statusMessage: 'Biblioteca sincronizada con Firestore.',
       );
     } catch (_) {
       if (!ref.mounted) return;

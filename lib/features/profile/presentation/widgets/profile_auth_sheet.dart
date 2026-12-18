@@ -15,7 +15,6 @@ import 'package:dajov/features/player/presentation/providers/player_ui_provider.
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/profile/presentation/widgets/user_profile_avatar.dart';
-import 'package:dajov/features/search/presentation/providers/search_providers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -230,20 +229,6 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
     }
   }
 
-  Future<void> _handleClearSearchHistory() async {
-    await ref.read(searchControllerProvider.notifier).clearHistory();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        backgroundColor: DajovColors.petrolElevated,
-        content: Text(
-          'Historial de búsqueda borrado.',
-          style: TextStyle(color: DajovColors.textPrimary),
-        ),
-      ),
-    );
-  }
-
   Future<void> _handleSignOut() async {
     await ref.read(authProfileProvider.notifier).signOut();
     if (mounted) {
@@ -315,13 +300,6 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
         ),
       );
     }
-  }
-
-  String _formatSyncLabel(DateTime? dt) {
-    if (dt == null) return 'Sincroniza álbumes y favoritas';
-    final String h = dt.hour.toString().padLeft(2, '0');
-    final String m = dt.minute.toString().padLeft(2, '0');
-    return 'Última sincronización: $h:$m';
   }
 
   @override
@@ -577,27 +555,6 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  _AccountOptionTile(
-                    icon: Icons.cloud_sync_rounded,
-                    title: 'Sincronizar biblioteca en la nube',
-                    subtitle: authState.isSyncingCloud
-                        ? 'Sincronizando con Firebase Firestore...'
-                        : _formatSyncLabel(authState.lastSyncedAt),
-                    trailing: authState.isSyncingCloud
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: DajovColors.cyan,
-                            ),
-                          )
-                        : null,
-                    onTap: authState.isSyncingCloud
-                        ? null
-                        : () => unawaited(notifier.syncLibraryNow()),
-                  ),
-                  const SizedBox(height: 8),
                 ],
                 _AccountOptionTile(
                   icon: currentMode == PlaybackMode.video
@@ -684,13 +641,7 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   ),
                   const SizedBox(height: 8),
                 ],
-                _AccountOptionTile(
-                  icon: Icons.cleaning_services_rounded,
-                  title: 'Limpiar historial de búsqueda',
-                  subtitle: 'Elimina tus búsquedas recientes guardadas',
-                  onTap: () => unawaited(_handleClearSearchHistory()),
-                ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 if (authState.isSignedInToCloud)
                   FilledButton.icon(
                     style: FilledButton.styleFrom(

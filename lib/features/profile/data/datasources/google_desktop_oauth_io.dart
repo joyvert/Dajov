@@ -5,10 +5,38 @@ import 'package:flutter/services.dart';
 
 const MethodChannel _nativeChannel = MethodChannel('com.dajov/updater');
 
+Future<String> _resolveReachableAuthHost() async {
+  const List<String> candidates = <String>[
+    'dajov-f86d5.web.app',
+    'dajov-f86d5.firebaseapp.com',
+  ];
+  for (final String host in candidates) {
+    final HttpClient client = HttpClient()
+      ..connectionTimeout = const Duration(milliseconds: 2400);
+    try {
+      final HttpClientRequest req = await client
+          .headUrl(Uri.https(host, '/desktop-auth.html'))
+          .timeout(const Duration(milliseconds: 2600));
+      final HttpClientResponse res =
+          await req.close().timeout(const Duration(milliseconds: 2600));
+      await res.drain<void>();
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        return host;
+      }
+    } catch (_) {
+      // Probar dominio alterno si el ISP bloqueó este host.
+    } finally {
+      client.close(force: true);
+    }
+  }
+  return 'dajov-f86d5.firebaseapp.com';
+}
+
 /// Inicia sesión con Google en Windows y Android mediante un servidor loopback
 /// local (`127.0.0.1`) y la página autorizada en Firebase Hosting (`desktop-auth.html`),
-/// evitando redirecciones rotas de `firebaseapp.com/__/auth/handler`.
+/// con respaldo automático a `firebaseapp.com` si el ISP bloquea `.web.app`.
 Future<({String idToken, String? accessToken})?> signInWithGoogleDesktop() async {
+  final String authHost = await _resolveReachableAuthHost();
   final HttpServer server = await HttpServer.bind(
     InternetAddress.loopbackIPv4,
     0,
@@ -19,8 +47,12 @@ Future<({String idToken, String? accessToken})?> signInWithGoogleDesktop() async
 
   final StreamSubscription<HttpRequest> sub = server.listen(
     (HttpRequest request) async {
-      request.response.headers
-          .set('Access-Control-Allow-Origin', 'https://dajov-f86d5.web.app');
+      final String? origin = request.headers.value('origin');
+      final String allowedOrigin = (origin == 'https://dajov-f86d5.web.app' ||
+              origin == 'https://dajov-f86d5.firebaseapp.com')
+          ? origin!
+          : 'https://$authHost';
+      request.response.headers.set('Access-Control-Allow-Origin', allowedOrigin);
       request.response.headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
 
       if (request.method.toUpperCase() == 'OPTIONS') {
@@ -81,7 +113,7 @@ Future<({String idToken, String? accessToken})?> signInWithGoogleDesktop() async
 
   try {
     final Uri authUri = Uri.https(
-      'dajov-f86d5.web.app',
+      authHost,
       '/desktop-auth.html',
       <String, String>{
         'port': '${server.port}',
