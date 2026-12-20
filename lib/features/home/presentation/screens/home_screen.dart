@@ -131,25 +131,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ...recState.dynamicMixes,
     ];
 
-    final List<DajovAlbum> filteredAlbums = isAll
+    final List<DajovAlbum> staticFilteredAlbums = isAll
         ? albumsState.recommendedAlbums
         : albumsState.recommendedAlbums
             .where((DajovAlbum a) => a.genre == _selectedFilter)
             .toList(growable: false);
 
-    final List<DajovTrack> liveTracks;
-    if (isAll || recState.activeGenre == _selectedFilter) {
-      liveTracks = recState.tracks;
-    } else {
-      final List<DajovTrack> matching = recState.tracks
-          .where((DajovTrack t) => t.genre == _selectedFilter)
-          .toList(growable: false);
-      liveTracks = matching.isNotEmpty
-          ? matching
-          : DajovFeaturedCatalog.showcase
-              .where((DajovTrack t) => t.genre == _selectedFilter)
-              .toList(growable: false);
-    }
+    final List<DajovAlbum> filteredAlbums = <DajovAlbum>[
+      ...staticFilteredAlbums,
+      if (!isOnlyMine && recState.activeGenre == _selectedFilter)
+        ...recState.dynamicAlbums,
+    ];
+
+    final List<DajovTrack> liveTracks =
+        (isAll || recState.activeGenre == _selectedFilter)
+            ? recState.tracks
+            : const <DajovTrack>[];
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -168,6 +165,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             : (constraints.maxWidth >= 760
                 ? 3
                 : (constraints.maxWidth >= 480 ? 2 : 1));
+        final int youtubeSongCardCols = constraints.maxWidth >= 1140
+            ? 5
+            : (constraints.maxWidth >= 860
+                ? 4
+                : (constraints.maxWidth >= 560 ? 3 : 2));
         final int genreBannerCols = constraints.maxWidth >= 980
             ? 4
             : (constraints.maxWidth >= 560 ? 2 : 2);
@@ -339,8 +341,134 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ],
                   const SizedBox(height: 18),
 
-                  if (isMobile) ...<Widget>[
-                    // Móvil: tarjeta fluida estilo lámpara de lava + canciones 2 por línea
+                  if (!isAll && !isOnlyMine) ...<Widget>[
+                    // Vista dedicada por género (estilo YouTube / YouTube Music):
+                    // decenas de canciones individuales al frente ocupando el 100% del ancho.
+                    _GenreDiscoveryHeader(
+                      genre: _selectedFilter,
+                      trackCount: liveTracks.length,
+                      isRefreshing: recState.isRefreshing,
+                      compact: isMobile,
+                      onPlayAll: liveTracks.isEmpty
+                          ? null
+                          : () => unawaited(
+                                ref
+                                    .read(playerUiProvider.notifier)
+                                    .selectTrack(
+                                      liveTracks.first,
+                                      queue: liveTracks,
+                                    ),
+                              ),
+                      onRefreshFresh: recState.isRefreshing
+                          ? null
+                          : () => unawaited(
+                                ref
+                                    .read(
+                                      homeRecommendationsProvider.notifier,
+                                    )
+                                    .refresh(
+                                      genre: _selectedFilter,
+                                      forceFresh: true,
+                                    ),
+                              ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (liveTracks.isEmpty && recState.isRefreshing)
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: youtubeSongCardCols,
+                          mainAxisSpacing: 14,
+                          crossAxisSpacing: 14,
+                          childAspectRatio: 0.77,
+                        ),
+                        itemCount: youtubeSongCardCols * 2,
+                        itemBuilder: (BuildContext context, int index) {
+                          return const _LoadingSongGridPlaceholder();
+                        },
+                      )
+                    else if (liveTracks.isNotEmpty) ...<Widget>[
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: youtubeSongCardCols,
+                          mainAxisSpacing: 14,
+                          crossAxisSpacing: 14,
+                          childAspectRatio: 0.77,
+                        ),
+                        itemCount: liveTracks.length,
+                        itemBuilder: (BuildContext context, int index) {
+                          final DajovTrack track = liveTracks[index];
+                          final bool isCurrent = track.id == activeTrack.id;
+                          return _MobileSongGridCard(
+                            track: track,
+                            isCurrent: isCurrent,
+                            isPlaying: isCurrent && isPlaying,
+                            onTap: () => unawaited(
+                              ref.read(playerUiProvider.notifier).selectTrack(
+                                    track,
+                                    queue: liveTracks,
+                                  ),
+                            ),
+                            onAddToAlbum: () => unawaited(
+                              showAddToAlbumDialog(context, track: track),
+                            ),
+                          );
+                        },
+                      ),
+                      if (liveTracks.length < 120) ...<Widget>[
+                        const SizedBox(height: 16),
+                        Center(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: DajovColors.cyanBright,
+                              side: BorderSide(
+                                color: DajovColors.cyan.withValues(alpha: 0.5),
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 22,
+                                vertical: 11,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(22),
+                              ),
+                            ),
+                            onPressed: recState.isLoadingMore
+                                ? null
+                                : () => unawaited(
+                                      ref
+                                          .read(
+                                            homeRecommendationsProvider
+                                                .notifier,
+                                          )
+                                          .loadMore(),
+                                    ),
+                            icon: recState.isLoadingMore
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: DajovColors.cyanBright,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.auto_awesome_rounded,
+                                    size: 17,
+                                  ),
+                            label: Text(
+                              recState.isLoadingMore
+                                  ? 'Extrayendo más de $_selectedFilter...'
+                                  : 'Cargar más canciones de $_selectedFilter',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ] else if (isMobile) ...<Widget>[
+                    // Móvil («Todo» o «Tus álbumes»): tarjeta fluida + canciones 2 por línea
                     LavaWelcomeCard(
                       compact: true,
                       userName: userName,
@@ -354,16 +482,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     if (!isOnlyMine && liveTracks.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 18),
                       _SectionHeader(
-                        title: isAll
-                            ? 'Recomendadas para ti'
-                            : 'Aleatorias de $_selectedFilter',
+                        title: 'Recomendadas para ti',
                         actionLabel:
                             recState.isRefreshing ? 'Mezclando...' : 'Mezclar',
                         onAction: recState.isRefreshing
                             ? null
                             : () => unawaited(
                                   ref
-                                      .read(homeRecommendationsProvider.notifier)
+                                      .read(
+                                        homeRecommendationsProvider.notifier,
+                                      )
                                       .refresh(forceFresh: true),
                                 ),
                       ),
@@ -398,7 +526,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           );
                         },
                       ),
-                      if (liveTracks.length < 96) ...<Widget>[
+                      if (liveTracks.length < 120) ...<Widget>[
                         const SizedBox(height: 14),
                         Center(
                           child: OutlinedButton.icon(
@@ -439,14 +567,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             label: Text(
                               recState.isLoadingMore
                                   ? 'Descubriendo más...'
-                                  : 'Cargar más de $_selectedFilter',
+                                  : 'Cargar más recomendaciones',
                             ),
                           ),
                         ),
                       ],
                     ],
                   ] else ...<Widget>[
-                    // Desktop/Tablet: tarjeta de bienvenida animada + 6 accesos rápidos
+                    // Desktop/Tablet («Todo» o «Tus álbumes»): bienvenida + accesos rápidos
                     LavaWelcomeCard(
                       compact: false,
                       userName: userName,
@@ -519,12 +647,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ],
 
-                  if (!isOnlyMine && filteredAlbums.isNotEmpty) ...<Widget>[
+                  if (!isOnlyMine &&
+                      (isAll
+                          ? filteredAlbums.isNotEmpty
+                          : filteredAlbums.length >= 3)) ...<Widget>[
                     const SizedBox(height: 26),
                     _HorizontalCardCarousel(
                       title: isAll
                           ? 'Álbumes recomendados para ti'
-                          : 'Álbumes de $_selectedFilter',
+                          : 'Álbumes destacados de $_selectedFilter',
                       actionLabel: isAll ? null : 'Ver todos',
                       onAction: isAll
                           ? null
@@ -539,7 +670,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           width: cardWidth,
                           showMixStrip: false,
                           onTap: () => unawaited(
-                            showAlbumDetailModal(context, albumId: album.id),
+                            showAlbumDetailModal(
+                              context,
+                              albumId: album.id,
+                              initialAlbum: album,
+                            ),
                           ),
                           onPlayPressed: () => _playAlbum(album),
                         );
@@ -547,7 +682,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ),
                   ],
 
-                  if (!isMobile && !isOnlyMine && liveTracks.isNotEmpty) ...<Widget>[
+                  if (!isMobile && isAll && liveTracks.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 26),
                     _SectionHeader(
                       title: isAll
@@ -1540,19 +1675,196 @@ class _MobileSongGridCard extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                     ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                track.artist,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: DajovColors.textSecondary,
-                    ),
-              ),
-            ],
-          );
-        },
+            const SizedBox(height: 2),
+            Text(
+              track.artist,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: DajovColors.textSecondary,
+                  ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  }
+}
+
+class _GenreDiscoveryHeader extends StatelessWidget {
+  const _GenreDiscoveryHeader({
+    required this.genre,
+    required this.trackCount,
+    required this.isRefreshing,
+    required this.compact,
+    required this.onPlayAll,
+    required this.onRefreshFresh,
+  });
+
+  final String genre;
+  final int trackCount;
+  final bool isRefreshing;
+  final bool compact;
+  final VoidCallback? onPlayAll;
+  final VoidCallback? onRefreshFresh;
+
+  @override
+  Widget build(BuildContext context) {
+    return DajovGlassContainer.panel(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 14 : 20,
+        vertical: compact ? 12 : 16,
       ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: compact ? 42 : 48,
+            height: compact ? 42 : 48,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              gradient: DajovColors.cyanGlowGradient,
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              Icons.auto_awesome_rounded,
+              color: DajovColors.petrolDark,
+              size: compact ? 22 : 26,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'Descubrimiento de $genre',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: (compact
+                          ? Theme.of(context).textTheme.titleMedium
+                          : Theme.of(context).textTheme.titleLarge)
+                      ?.copyWith(
+                    color: DajovColors.textPrimary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isRefreshing && trackCount == 0
+                      ? 'Extrayendo canciones recomendadas en vivo...'
+                      : '$trackCount canciones individuales seleccionadas para ti',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: DajovColors.textSecondary,
+                      ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (!compact && onPlayAll != null) ...<Widget>[
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: DajovColors.cyan,
+                foregroundColor: DajovColors.petrolDark,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+              onPressed: onPlayAll,
+              icon: const Icon(Icons.play_arrow_rounded, size: 20),
+              label: const Text('Reproducir todo'),
+            ),
+            const SizedBox(width: 8),
+          ],
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: DajovColors.cyanBright,
+              side: BorderSide(
+                color: DajovColors.cyan.withValues(alpha: 0.55),
+              ),
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 12 : 14,
+                vertical: 10,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+            onPressed: onRefreshFresh,
+            icon: isRefreshing
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: DajovColors.cyanBright,
+                    ),
+                  )
+                : const Icon(Icons.shuffle_rounded, size: 17),
+            label: Text(compact ? 'Nuevas' : 'Nuevas recomendaciones'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LoadingSongGridPlaceholder extends StatelessWidget {
+  const _LoadingSongGridPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final double size = box.maxWidth;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Container(
+              width: size,
+              height: size,
+              decoration: BoxDecoration(
+                color: DajovColors.petrolElevated.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: DajovColors.cyan,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              width: size * 0.78,
+              height: 13,
+              decoration: BoxDecoration(
+                color: DajovColors.petrolElevated.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Container(
+              width: size * 0.52,
+              height: 11,
+              decoration: BoxDecoration(
+                color: DajovColors.petrolElevated.withValues(alpha: 0.4),
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/search/domain/entities/search_models.dart';
 import 'package:dio/dio.dart';
@@ -84,9 +86,40 @@ class ItunesMusicDatasource {
     }
   }
 
+  static bool _isLowQualitySpam(String title, String artist) {
+    final String t = title.toLowerCase();
+    final String a = artist.toLowerCase();
+    const List<String> spamTokens = <String>[
+      'karaoke',
+      'ringtone',
+      'tribute to',
+      'originally performed by',
+      'made famous by',
+      '8-bit',
+      'lullaby renditions',
+      'backing track',
+    ];
+    for (final String token in spamTokens) {
+      if (t.contains(token) || a.contains(token)) return true;
+    }
+    return false;
+  }
+
   List<DajovTrack> _parseResults(dynamic rawData) {
-    if (rawData is! Map<String, dynamic>) return const <DajovTrack>[];
-    final Object? rawList = rawData['results'];
+    dynamic decoded = rawData;
+    // Apple iTunes Search API responde con `Content-Type: text/javascript`,
+    // por lo que Dio entrega `response.data` como `String` sin decodificar.
+    if (decoded is String) {
+      final String trimmed = decoded.trim();
+      if (trimmed.isEmpty) return const <DajovTrack>[];
+      try {
+        decoded = jsonDecode(trimmed);
+      } catch (_) {
+        return const <DajovTrack>[];
+      }
+    }
+    if (decoded is! Map<String, dynamic>) return const <DajovTrack>[];
+    final Object? rawList = decoded['results'];
     if (rawList is! List<dynamic>) return const <DajovTrack>[];
 
     final List<DajovTrack> tracks = <DajovTrack>[];
@@ -99,6 +132,7 @@ class ItunesMusicDatasource {
       final String artist =
           (item['artistName'] as String?)?.trim() ?? '';
       if (title.isEmpty || artist.isEmpty) continue;
+      if (_isLowQualitySpam(title, artist)) continue;
 
       final String dedupeKey =
           '${title.toLowerCase()}::${artist.toLowerCase()}';
