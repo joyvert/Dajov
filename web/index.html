@@ -111,7 +111,7 @@
         player = new window.YT.Player('dajov-yt-inner', {
           width: '100%',
           height: '100%',
-          videoId: '4NRXx6U8ABQ',
+          videoId: currentVideoId || '4NRXx6U8ABQ',
           playerVars: {
             autoplay: 0,
             controls: 0,
@@ -442,6 +442,24 @@
           if (player && playerReady) {
             try { player.stopVideo(); } catch (_) {}
           }
+        },
+        nudgePlayback: function () {
+          if (!player || !playerReady || !currentVideoId) return;
+          try {
+            var st = typeof player.getPlayerState === 'function'
+              ? player.getPlayerState()
+              : playerState;
+            var pos = typeof player.getCurrentTime === 'function'
+              ? (player.getCurrentTime() || 0)
+              : 0;
+            if ((st === -1 || st === 3 || st === 5) && pos < 0.4) {
+              player.loadVideoById({
+                videoId: currentVideoId,
+                startSeconds: pos
+              });
+              player.playVideo();
+            }
+          } catch (_) {}
         },
         getSnapshot: function () {
           var posSec = 0;

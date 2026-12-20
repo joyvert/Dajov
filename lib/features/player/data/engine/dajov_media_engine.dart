@@ -27,6 +27,8 @@ class DajovMediaEngine with WidgetsBindingObserver {
   bool _isDisposed = false;
   bool _isInBackground = false;
   Future<void> _serialQueue = Future<void>.value();
+  int _loadEpoch = 0;
+  bool _desiredPlaying = false;
   String? _loadedVideoId;
   bool _loadedHasVideo = false;
 
@@ -83,19 +85,28 @@ class DajovMediaEngine with WidgetsBindingObserver {
     }
   }
 
+  Future<void> ensureVideoTrackActive() async {
+    if (_isDisposed || _isInBackground || !_loadedHasVideo) return;
+    await _player.setVideoTrack(VideoTrack.auto());
+  }
+
   Future<void> loadStreams({
     required ResolvedMediaStreams streams,
     required PlaybackMode mode,
     Duration startPosition = Duration.zero,
     bool autoPlay = true,
   }) {
+    final int epoch = ++_loadEpoch;
+    _desiredPlaying = autoPlay;
+
     return _enqueue(() async {
-      if (_isDisposed) return;
+      if (_isDisposed || epoch != _loadEpoch) return;
 
       final Map<String, String>? headers =
           streams.httpHeaders.isEmpty ? null : streams.httpHeaders;
 
       await _applyNativeHttpHeaders(headers);
+      if (_isDisposed || epoch != _loadEpoch) return;
 
       // Envolver URLs remotas mediante el micro-proxy HTTP local para que libmpv
       // reciba siempre bloques Range válidos desde 127.0.0.1 sin error 403.
@@ -109,6 +120,8 @@ class DajovMediaEngine with WidgetsBindingObserver {
               headers: streams.httpHeaders,
             )
           : null;
+
+      if (_isDisposed || epoch != _loadEpoch) return;
 
       final Duration? effectiveStart =
           startPosition > Duration.zero ? startPosition : null;
@@ -125,9 +138,10 @@ class DajovMediaEngine with WidgetsBindingObserver {
                 localVideoUrl,
                 start: effectiveStart,
               ),
-              play: autoPlay,
+              play: false,
             );
-            await _waitForTrackReady(expectVideo: true);
+            await _waitForTrackReady(expectVideo: true, epoch: epoch);
+            if (_isDisposed || epoch != _loadEpoch) return;
             await _player.setVideoTrack(initialVideoTrack);
             await _player.setAudioTrack(AudioTrack.auto());
           } else {
@@ -135,7 +149,8 @@ class DajovMediaEngine with WidgetsBindingObserver {
               Media(localVideoUrl),
               play: false,
             );
-            await _waitForTrackReady(expectVideo: true);
+            await _waitForTrackReady(expectVideo: true, epoch: epoch);
+            if (_isDisposed || epoch != _loadEpoch) return;
             await _player.setVideoTrack(initialVideoTrack);
             await _player.setAudioTrack(
               AudioTrack.uri(
@@ -143,32 +158,42 @@ class DajovMediaEngine with WidgetsBindingObserver {
                 title: 'Dajov HQ Audio',
               ),
             );
+            if (_isDisposed || epoch != _loadEpoch) return;
             if (startPosition > Duration.zero) {
               await _player.seek(startPosition);
             }
-            if (autoPlay) {
-              await _player.play();
-            }
           }
+
+          if (_isDisposed || epoch != _loadEpoch) return;
           _loadedVideoId = streams.videoId;
           _loadedHasVideo = true;
+          if (_desiredPlaying) {
+            await _player.play();
+          }
           return;
         } catch (_) {
-          // Si el flujo de video fallara, caer limpiamente a Audio HQ para no detener la música.
+          if (_isDisposed || epoch != _loadEpoch) return;
+          // Si el flujo de video fallara o expirara, caer limpiamente a Audio HQ
+          // para que la reproducción nunca se quede colgada cargando.
         }
       }
 
+      if (_isDisposed || epoch != _loadEpoch) return;
       await _player.open(
         Media(
           localAudioUrl,
           start: effectiveStart,
         ),
-        play: autoPlay,
+        play: false,
       );
-      await _waitForTrackReady(expectVideo: false);
+      await _waitForTrackReady(expectVideo: false, epoch: epoch);
+      if (_isDisposed || epoch != _loadEpoch) return;
       await _player.setVideoTrack(VideoTrack.no());
       _loadedVideoId = streams.videoId;
       _loadedHasVideo = false;
+      if (_desiredPlaying) {
+        await _player.play();
+      }
     });
   }
 
@@ -179,8 +204,11 @@ class DajovMediaEngine with WidgetsBindingObserver {
     Duration startPosition = Duration.zero,
     bool autoPlay = true,
   }) {
+    final int epoch = ++_loadEpoch;
+    _desiredPlaying = autoPlay;
+
     return _enqueue(() async {
-      if (_isDisposed) return;
+      if (_isDisposed || epoch != _loadEpoch) return;
 
       final Duration? effectiveStart =
           startPosition > Duration.zero ? startPosition : null;
@@ -190,12 +218,16 @@ class DajovMediaEngine with WidgetsBindingObserver {
           filePath,
           start: effectiveStart,
         ),
-        play: autoPlay,
+        play: false,
       );
-      await _waitForTrackReady(expectVideo: false);
+      await _waitForTrackReady(expectVideo: false, epoch: epoch);
+      if (_isDisposed || epoch != _loadEpoch) return;
       await _player.setVideoTrack(VideoTrack.no());
       _loadedVideoId = mediaId;
       _loadedHasVideo = false;
+      if (_desiredPlaying) {
+        await _player.play();
+      }
     });
   }
 
@@ -216,8 +248,12 @@ class DajovMediaEngine with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _waitForTrackReady({required bool expectVideo}) async {
-    if (_isDisposed) return;
+  Future<void> _waitForTrackReady({
+    required bool expectVideo,
+    required int epoch,
+  }) async {
+    if (_isDisposed || epoch != _loadEpoch) return;
+
     bool hasExpectedTracks(Tracks tracks) {
       return expectVideo ? tracks.video.length > 2 : tracks.audio.length > 2;
     }
@@ -229,23 +265,38 @@ class DajovMediaEngine with WidgetsBindingObserver {
     final Completer<void> completer = Completer<void>();
     StreamSubscription<Tracks>? tracksSub;
     StreamSubscription<String>? errorSub;
+    Timer? cancelPoller;
+
+    void cancelIfSuperseded() {
+      if ((_isDisposed || epoch != _loadEpoch) && !completer.isCompleted) {
+        completer.complete();
+      }
+    }
 
     tracksSub = _player.stream.tracks.listen((Tracks tracks) {
+      cancelIfSuperseded();
       if (hasExpectedTracks(tracks) && !completer.isCompleted) {
         completer.complete();
       }
     });
 
     errorSub = _player.stream.error.listen((String err) {
+      cancelIfSuperseded();
       final String clean = err.trim();
       if (clean.isNotEmpty && !completer.isCompleted) {
         completer.completeError(StateError(clean));
       }
     });
 
+    cancelPoller = Timer.periodic(
+      const Duration(milliseconds: 120),
+      (_) => cancelIfSuperseded(),
+    );
+
     try {
-      await completer.future.timeout(const Duration(seconds: 9));
+      await completer.future.timeout(const Duration(seconds: 7));
     } finally {
+      cancelPoller.cancel();
       await tracksSub.cancel();
       await errorSub.cancel();
     }
@@ -258,16 +309,19 @@ class DajovMediaEngine with WidgetsBindingObserver {
     required PlaybackMode targetMode,
     Duration? fallbackPosition,
     bool? fallbackPlaying,
-  }) {
+  }) async {
     if (hasLoadedVideoFor(streams.videoId)) {
-      return Future<void>.value();
+      if (targetMode == PlaybackMode.video) {
+        await ensureVideoTrackActive();
+      }
+      return;
     }
 
     final Duration exactPosition =
         _player.state.position > Duration.zero
             ? _player.state.position
             : (fallbackPosition ?? Duration.zero);
-    final bool wasPlaying = fallbackPlaying ?? _player.state.playing;
+    final bool wasPlaying = fallbackPlaying ?? _desiredPlaying;
 
     return loadStreams(
       streams: streams,
@@ -279,11 +333,13 @@ class DajovMediaEngine with WidgetsBindingObserver {
 
   Future<void> play() async {
     if (_isDisposed) return;
+    _desiredPlaying = true;
     await _player.play();
   }
 
   Future<void> pause() async {
     if (_isDisposed) return;
+    _desiredPlaying = false;
     await _player.pause();
   }
 
@@ -308,6 +364,8 @@ class DajovMediaEngine with WidgetsBindingObserver {
 
   Future<void> stop() async {
     if (_isDisposed) return;
+    _loadEpoch++;
+    _desiredPlaying = false;
     await _player.stop();
   }
 
@@ -320,6 +378,7 @@ class DajovMediaEngine with WidgetsBindingObserver {
   Future<void> dispose() async {
     if (_isDisposed) return;
     _isDisposed = true;
+    _loadEpoch++;
     if (_isMobileNative) {
       WidgetsBinding.instance.removeObserver(this);
     }

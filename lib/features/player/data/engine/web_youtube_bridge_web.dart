@@ -22,6 +22,7 @@ extension type _DajovYtJs(JSObject _) implements JSObject {
   );
   external void setBackdropVisible(bool visible);
   external void stop();
+  external void nudgePlayback();
   external String getSnapshot();
 }
 
@@ -78,6 +79,10 @@ class WebYouTubeBridge {
 
   void stop() {
     _dajovYT?.stop();
+  }
+
+  void nudgePlayback() {
+    _dajovYT?.nudgePlayback();
   }
 
   WebYouTubeSnapshot getSnapshot() {

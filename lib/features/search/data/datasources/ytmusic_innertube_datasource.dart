@@ -492,7 +492,14 @@ class YtMusicInnerTubeDatasource {
                 ((b['mimeType'] as String?) ?? '').contains('avc1') ? 1 : 0;
             if (aAvc != bAvc) return bAvc.compareTo(aAvc);
 
-            final int hDiff = _asInt(b['height']).compareTo(_asInt(a['height']));
+            // Priorizar 720p HD (<=720p) para inicio inmediato y menor riesgo de stalls en Video.
+            final int aH = _asInt(a['height']);
+            final int bH = _asInt(b['height']);
+            final int aPrefer720 = (aH > 0 && aH <= 720) ? 1 : 0;
+            final int bPrefer720 = (bH > 0 && bH <= 720) ? 1 : 0;
+            if (aPrefer720 != bPrefer720) return bPrefer720.compareTo(aPrefer720);
+
+            final int hDiff = bH.compareTo(aH);
             if (hDiff != 0) return hDiff;
 
             final int aMp4 =

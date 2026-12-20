@@ -417,12 +417,13 @@ class _CompactPlayerBody extends StatelessWidget {
                     key: ValueKey<String>('mobile-lyrics'),
                     compact: true,
                   )
-                : Center(
+                : _MobileSwipeableMediaStage(
                     key: const ValueKey<String>('mobile-stage'),
-                    child: _MediaViewportStage(
-                      playerState: playerState,
-                      videoController: videoController,
-                    ),
+                    playerState: playerState,
+                    videoController: videoController,
+                    onModeSwiped: (PlaybackMode targetMode) {
+                      unawaited(notifier.setPlaybackMode(targetMode));
+                    },
                   ),
           ),
         ),
@@ -437,6 +438,451 @@ class _CompactPlayerBody extends StatelessWidget {
           onOpenRooms: onOpenRooms,
         ),
       ],
+    );
+  }
+}
+
+class _MobileSwipeableMediaStage extends StatefulWidget {
+  const _MobileSwipeableMediaStage({
+    super.key,
+    required this.playerState,
+    required this.videoController,
+    required this.onModeSwiped,
+  });
+
+  final PlayerUiState playerState;
+  final VideoController? videoController;
+  final ValueChanged<PlaybackMode> onModeSwiped;
+
+  @override
+  State<_MobileSwipeableMediaStage> createState() =>
+      _MobileSwipeableMediaStageState();
+}
+
+class _MobileSwipeableMediaStageState
+    extends State<_MobileSwipeableMediaStage> {
+  late PageController _pageController;
+  int _lastRequestedPage = 0;
+
+  int _targetPageFor(PlayerUiState state) {
+    if (!state.currentTrack.hasOfficialVideo) return 0;
+    return state.mode == PlaybackMode.video ? 1 : 0;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _lastRequestedPage = _targetPageFor(widget.playerState);
+    _pageController = PageController(initialPage: _lastRequestedPage);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MobileSwipeableMediaStage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final int nextTarget = _targetPageFor(widget.playerState);
+    if (nextTarget != _lastRequestedPage && _pageController.hasClients) {
+      _lastRequestedPage = nextTarget;
+      unawaited(
+        _pageController.animateToPage(
+          nextTarget,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final PlayerUiState playerState = widget.playerState;
+    final DajovTrack track = playerState.currentTrack;
+    final bool hasVideo = track.hasOfficialVideo;
+    final Color accent = Color(track.accentColorValue);
+    final bool isBufferingVisible = playerState.isSwitchingMode ||
+        (playerState.isBuffering &&
+            (!playerState.isPlaying ||
+                playerState.position == Duration.zero ||
+                !playerState.hasActiveStream));
+
+    return Column(
+      children: <Widget>[
+        Expanded(
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints box) {
+              final double maxW =
+                  box.maxWidth.isFinite ? box.maxWidth : 340.0;
+              final double maxH =
+                  box.maxHeight.isFinite ? box.maxHeight : 320.0;
+              final double squareSize =
+                  (box.biggest.shortestSide * 0.88).clamp(180.0, 340.0);
+
+              double videoW = maxW;
+              double videoH = videoW * 9.0 / 16.0;
+              if (videoH > maxH) {
+                videoH = maxH;
+                videoW = videoH * 16.0 / 9.0;
+              }
+              videoW = videoW.clamp(220.0, maxW);
+              videoH = videoH.clamp(124.0, maxH);
+
+              return PageView(
+                controller: _pageController,
+                physics: hasVideo
+                    ? const BouncingScrollPhysics()
+                    : const NeverScrollableScrollPhysics(),
+                onPageChanged: (int page) {
+                  _lastRequestedPage = page;
+                  final PlaybackMode swipedMode =
+                      page == 1 ? PlaybackMode.video : PlaybackMode.audio;
+                  if (widget.playerState.mode != swipedMode) {
+                    widget.onModeSwiped(swipedMode);
+                  }
+                },
+                children: <Widget>[
+                  Center(
+                    child: _ArtworkStageCard(
+                      track: track,
+                      size: squareSize,
+                      accent: accent,
+                      audioBitrateKbps: playerState.audioBitrateKbps,
+                      showLoading: isBufferingVisible &&
+                          playerState.mode == PlaybackMode.audio,
+                      loadingLabel: 'Cargando audio HD...',
+                    ),
+                  ),
+                  if (hasVideo)
+                    _KeepAliveStagePage(
+                      child: Center(
+                        child: _VideoStageCard(
+                          playerState: playerState,
+                          videoController: widget.videoController,
+                          width: videoW,
+                          height: videoH,
+                          accent: accent,
+                          showLoading: isBufferingVisible &&
+                              playerState.mode == PlaybackMode.video,
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        if (hasVideo) ...<Widget>[
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              _StageDot(
+                active: playerState.mode == PlaybackMode.audio,
+                label: 'Portada',
+                onTap: () {
+                  unawaited(
+                    _pageController.animateToPage(
+                      0,
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOutCubic,
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: 14),
+              _StageDot(
+                active: playerState.mode == PlaybackMode.video,
+                label: 'Video',
+                onTap: () {
+                  unawaited(
+                    _pageController.animateToPage(
+                      1,
+                      duration: const Duration(milliseconds: 260),
+                      curve: Curves.easeOutCubic,
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _KeepAliveStagePage extends StatefulWidget {
+  const _KeepAliveStagePage({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveStagePage> createState() => _KeepAliveStagePageState();
+}
+
+class _KeepAliveStagePageState extends State<_KeepAliveStagePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
+class _ArtworkStageCard extends StatelessWidget {
+  const _ArtworkStageCard({
+    required this.track,
+    required this.size,
+    required this.accent,
+    required this.audioBitrateKbps,
+    required this.showLoading,
+    required this.loadingLabel,
+  });
+
+  final DajovTrack track;
+  final double size;
+  final Color accent;
+  final int? audioBitrateKbps;
+  final bool showLoading;
+  final String loadingLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        color: DajovColors.canvas,
+        border: Border.all(
+          color: accent.withValues(alpha: 0.42),
+          width: 1.2,
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: accent.withValues(alpha: 0.36),
+            blurRadius: 34,
+            spreadRadius: 2,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(27),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            TrackArtwork(
+              track: track,
+              size: size,
+              borderRadius: 0,
+              showBorder: false,
+            ),
+            if (audioBitrateKbps != null && audioBitrateKbps! > 0)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DajovColors.petrolDark.withValues(alpha: 0.86),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: DajovColors.glassBorder),
+                    ),
+                    child: Text(
+                      'HQ AUDIO • $audioBitrateKbps kbps',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: DajovColors.cyanBright,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                          ),
+                    ),
+                  ),
+                ),
+              ),
+            if (showLoading)
+              ColoredBox(
+                color: DajovColors.canvas.withValues(alpha: 0.55),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const SizedBox(
+                        width: 34,
+                        height: 34,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 3,
+                          color: DajovColors.cyan,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        loadingLabel,
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelMedium
+                            ?.copyWith(color: DajovColors.cyanBright),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _VideoStageCard extends StatelessWidget {
+  const _VideoStageCard({
+    required this.playerState,
+    required this.videoController,
+    required this.width,
+    required this.height,
+    required this.accent,
+    required this.showLoading,
+  });
+
+  final PlayerUiState playerState;
+  final VideoController? videoController;
+  final double width;
+  final double height;
+  final Color accent;
+  final bool showLoading;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isVideoMode = playerState.mode == PlaybackMode.video;
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        color: DajovColors.canvas,
+        border: Border.all(color: DajovColors.glassBorder, width: 1.2),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: accent.withValues(alpha: 0.22),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(19),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            if (kIsWeb && playerState.hasActiveStream && isVideoMode)
+              const _WebVideoStageAnchor()
+            else if (!kIsWeb &&
+                videoController != null &&
+                playerState.hasActiveStream &&
+                playerState.currentTrack.hasOfficialVideo)
+              Video(
+                controller: videoController!,
+                controls: null,
+                fit: BoxFit.cover,
+                fill: DajovColors.canvas,
+                pauseUponEnteringBackgroundMode: false,
+              )
+            else
+              TrackArtwork(
+                track: playerState.currentTrack,
+                size: width,
+                borderRadius: 0,
+                showBorder: false,
+              ),
+            if (showLoading)
+              ColoredBox(
+                color: DajovColors.canvas.withValues(alpha: 0.55),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      const SizedBox(
+                        width: 34,
+                        height: 34,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 3,
+                          color: DajovColors.cyan,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        playerState.isSwitchingMode
+                            ? 'Sincronizando en ${DurationFormatter.format(playerState.position)}...'
+                            : 'Cargando video HD...',
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelMedium
+                            ?.copyWith(color: DajovColors.cyanBright),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StageDot extends StatelessWidget {
+  const _StageDot({
+    required this.active,
+    required this.label,
+    required this.onTap,
+  });
+
+  final bool active;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            width: active ? 18 : 6,
+            height: 6,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(3),
+              color: active
+                  ? DajovColors.cyan
+                  : DajovColors.textSecondary.withValues(alpha: 0.4),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: active
+                      ? DajovColors.cyanBright
+                      : DajovColors.textSecondary,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -672,9 +1118,12 @@ class _MediaViewportStage extends StatelessWidget {
                     ),
                   ),
 
-                  // Capa 3: Indicador de carga solo si realmente está esperando stream
+                  // Capa 3: Indicador de carga cuando está sincronizando o esperando stream inicial
                   if (playerState.isSwitchingMode ||
-                      (playerState.isBuffering && !playerState.isPlaying))
+                      (playerState.isBuffering &&
+                          (!playerState.isPlaying ||
+                              playerState.position == Duration.zero ||
+                              !playerState.hasActiveStream)))
                     ColoredBox(
                       color: DajovColors.canvas.withValues(alpha: 0.55),
                       child: Center(
@@ -1006,12 +1455,35 @@ class _NativeVideoBackdrop extends StatelessWidget {
                   imageFilter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
                   child: Transform.scale(
                     scale: 1.15,
-                    child: Video(
-                      controller: controller,
-                      controls: null,
-                      fit: BoxFit.cover,
-                      fill: Colors.transparent,
-                      pauseUponEnteringBackgroundMode: false,
+                    // Reutilizar directamente el Texture ID del VideoController sin montar
+                    // un segundo widget Video para evitar contención de SurfaceTexture.
+                    child: ValueListenableBuilder<int?>(
+                      valueListenable: controller.id,
+                      builder: (BuildContext context, int? textureId, _) {
+                        if (textureId == null) {
+                          return const SizedBox.shrink();
+                        }
+                        return ValueListenableBuilder<Rect?>(
+                          valueListenable: controller.rect,
+                          builder: (BuildContext context, Rect? rect, _) {
+                            final double w =
+                                (rect != null && rect.width > 0) ? rect.width : 16;
+                            final double h =
+                                (rect != null && rect.height > 0) ? rect.height : 9;
+                            return FittedBox(
+                              fit: BoxFit.cover,
+                              child: SizedBox(
+                                width: w,
+                                height: h,
+                                child: Texture(
+                                  textureId: textureId,
+                                  filterQuality: FilterQuality.low,
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
                     ),
                   ),
                 ),

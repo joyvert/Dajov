@@ -363,38 +363,44 @@ class MediaSourceRepositoryImpl implements MediaSourceRepository {
     String videoId,
     SearchSourceMode preferredSource,
   ) async {
-    // Prioridad 1: Invidious con `?local=true` (stream proxied sin bloqueo IP ni límite de 1 MB).
-    try {
-      return await _invidious.resolveStreams(videoId);
-    } catch (_) {
-      // Continuar con extractores alternativos.
-    }
-
     if (preferredSource == SearchSourceMode.pipedApi) {
       try {
         return await _piped.resolveStreams(videoId);
       } catch (_) {
-        if (!kIsWeb) {
-          try {
-            return await _ytMusic.resolveStreams(videoId);
-          } catch (_) {
-            return _youtube.resolveStreams(videoId);
+        try {
+          return await _invidious.resolveStreams(videoId);
+        } catch (_) {
+          if (!kIsWeb) {
+            try {
+              return await _ytMusic.resolveStreams(videoId);
+            } catch (_) {
+              return _youtube.resolveStreams(videoId);
+            }
           }
+          rethrow;
         }
-        rethrow;
       }
     }
 
+    // En nativo (.exe / .apk), priorizar CDN directo firmado para la IP del usuario
+    // (YtMusicInnerTube ANDROID/IOS) para evitar cuellos de botella de proxies
+    // públicos de Invidious que a veces dejan congelado el video en buffering.
     if (!kIsWeb) {
       try {
         return await _ytMusic.resolveStreams(videoId);
       } catch (_) {
-        // Continuar con YoutubeExplode / Piped.
+        // Continuar con YoutubeExplode / Invidious / Piped.
+      }
+
+      try {
+        return await _youtube.resolveStreams(videoId);
+      } catch (_) {
+        // Continuar con Invidious / Piped.
       }
     }
 
     try {
-      return await _youtube.resolveStreams(videoId);
+      return await _invidious.resolveStreams(videoId);
     } catch (_) {
       return _piped.resolveStreams(videoId);
     }

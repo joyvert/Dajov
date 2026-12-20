@@ -28,5 +28,7 @@ class WebYouTubeBridge {
 
   void stop() {}
 
+  void nudgePlayback() {}
+
   WebYouTubeSnapshot getSnapshot() => const WebYouTubeSnapshot();
 }

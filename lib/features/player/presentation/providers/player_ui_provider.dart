@@ -188,9 +188,11 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   final List<StreamSubscription<dynamic>> _engineSubscriptions =
       <StreamSubscription<dynamic>>[];
   int _loadGeneration = 0;
+  bool _isLoadingTrack = false;
   ResolvedMediaStreams? _activeStreams;
   final Set<String> _prefetchedTrackIds = <String>{};
   Timer? _webPollTimer;
+  Timer? _playbackWatchdogTimer;
   bool _webHandledCompleted = false;
   DateTime? _webLoadStartedAt;
 
@@ -210,6 +212,8 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     ref.onDispose(() {
       _webPollTimer?.cancel();
       _webPollTimer = null;
+      _playbackWatchdogTimer?.cancel();
+      _playbackWatchdogTimer = null;
       for (final StreamSubscription<dynamic> sub in _engineSubscriptions) {
         unawaited(sub.cancel());
       }
@@ -291,7 +295,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
     _engineSubscriptions.add(
       engine.playingStream.listen((bool playing) {
-        if (!ref.mounted) return;
+        if (!ref.mounted || _isLoadingTrack) return;
         if (state.isPlaying != playing) {
           state = state.copyWith(isPlaying: playing);
         }
@@ -428,12 +432,96 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     );
   }
 
+  void _armPlaybackWatchdog(
+    int generation, {
+    required bool allowStreamRecovery,
+  }) {
+    _playbackWatchdogTimer?.cancel();
+    _playbackWatchdogTimer = Timer(
+      const Duration(seconds: 6),
+      () => unawaited(
+        _checkPlaybackStall(
+          generation,
+          allowStreamRecovery: allowStreamRecovery,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _checkPlaybackStall(
+    int generation, {
+    required bool allowStreamRecovery,
+  }) async {
+    if (!ref.mounted || generation != _loadGeneration) return;
+    if (!state.isPlaying || state.errorMessage != null) return;
+    if (state.position.inMilliseconds >= 600 && !state.isBuffering) return;
+
+    if (_useWebYouTube) {
+      if (state.position.inMilliseconds == 0) {
+        WebYouTubeBridge.instance.nudgePlayback();
+      }
+      return;
+    }
+
+    if (!allowStreamRecovery) return;
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine == null) return;
+    if (engine.position.inMilliseconds >= 600 && !engine.isBuffering) return;
+
+    // Si tras 6 segundos el stream sigue congelado en 0:00 (p. ej. socket colgado
+    // o pista de video incompatible), refrescar URL o bajar limpiamente a Audio HQ.
+    final DajovTrack stalledTrack = state.currentTrack;
+    final bool wasVideoMode = state.mode == PlaybackMode.video;
+    try {
+      final ResolvedMediaStreams refreshed = await _resolveTrackStreams(
+        stalledTrack,
+        forceRefresh: true,
+      );
+      if (!ref.mounted || generation != _loadGeneration || !state.isPlaying) {
+        return;
+      }
+      final PlaybackMode recoveryMode =
+          wasVideoMode ? PlaybackMode.audio : state.mode;
+      final ResolvedMediaStreams safeStreams = wasVideoMode
+          ? ResolvedMediaStreams(
+              videoId: refreshed.videoId,
+              audioUrl: refreshed.audioUrl,
+              videoUrl: null,
+              isVideoMuxed: false,
+              audioBitrateKbps: refreshed.audioBitrateKbps,
+              videoQualityLabel: refreshed.videoQualityLabel,
+              httpHeaders: refreshed.httpHeaders,
+              expiresAt: refreshed.expiresAt,
+            )
+          : refreshed;
+      _activeStreams = refreshed;
+      await engine.loadStreams(
+        streams: safeStreams,
+        mode: recoveryMode,
+        startPosition: state.position,
+        autoPlay: true,
+      );
+      if (!ref.mounted || generation != _loadGeneration) return;
+      state = state.copyWith(
+        mode: recoveryMode,
+        isBuffering: false,
+        hasActiveStream: true,
+        audioBitrateKbps: refreshed.audioBitrateKbps,
+        clearError: true,
+      );
+    } catch (_) {
+      // Dejar que el reintento manual o errorStream informe si tampoco respondió.
+    }
+  }
+
   Future<void> selectTrack(
     DajovTrack track, {
     List<DajovTrack>? queue,
     PlaybackMode? preferredMode,
   }) async {
     final int generation = ++_loadGeneration;
+    _playbackWatchdogTimer?.cancel();
+    _isLoadingTrack = !kIsWeb;
     final List<DajovTrack> nextQueue = _resolveNextQueue(track, queue);
     final PlaybackMode targetMode = preferredMode ??
         (!track.hasOfficialVideo && state.mode == PlaybackMode.video
@@ -480,34 +568,36 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         : null;
     if (!ref.mounted || generation != _loadGeneration) return;
 
-    if (localOfflinePath != null &&
-        engine != null &&
-        targetMode == PlaybackMode.audio) {
-      try {
-        await engine.loadLocalAudioFile(
-          filePath: localOfflinePath,
-          mediaId: track.videoId ?? track.id,
-          startPosition: Duration.zero,
-          autoPlay: true,
-        );
-        if (!ref.mounted || generation != _loadGeneration) return;
-        ref.read(audioHandlerProvider)?.updateNowPlaying(
-              track,
-              resolvedDuration: engine.duration,
-            );
-        state = state.copyWith(
-          mode: PlaybackMode.audio,
-          isBuffering: false,
-          hasActiveStream: true,
-          audioBitrateKbps: 128,
-          clearError: true,
-        );
-        _prefetchNextInQueue();
-        return;
-      } catch (_) {
-        // Si el archivo local fallara, continuar hacia streaming normal.
+      if (localOfflinePath != null &&
+          engine != null &&
+          targetMode == PlaybackMode.audio) {
+        try {
+          await engine.loadLocalAudioFile(
+            filePath: localOfflinePath,
+            mediaId: track.videoId ?? track.id,
+            startPosition: Duration.zero,
+            autoPlay: true,
+          );
+          if (!ref.mounted || generation != _loadGeneration) return;
+          _isLoadingTrack = false;
+          ref.read(audioHandlerProvider)?.updateNowPlaying(
+                track,
+                resolvedDuration: engine.duration,
+              );
+          state = state.copyWith(
+            mode: PlaybackMode.audio,
+            isPlaying: engine.isPlaying,
+            isBuffering: false,
+            hasActiveStream: true,
+            audioBitrateKbps: 128,
+            clearError: true,
+          );
+          _prefetchNextInQueue();
+          return;
+        } catch (_) {
+          // Si el archivo local fallara, continuar hacia streaming normal.
+        }
       }
-    }
 
     DajovTrack playableTrack = track;
     if (!playableTrack.isStreamable &&
@@ -548,6 +638,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
           );
           return;
         }
+        _isLoadingTrack = false;
         state = state.copyWith(
           isPlaying: false,
           isBuffering: false,
@@ -562,6 +653,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     if (_useWebYouTube &&
         playableTrack.videoId != null &&
         playableTrack.videoId!.isNotEmpty) {
+      _isLoadingTrack = false;
       _webHandledCompleted = false;
       _webLoadStartedAt = DateTime.now();
       WebYouTubeBridge.instance.setVolume(state.isMuted ? 0.0 : state.volume);
@@ -578,10 +670,12 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         audioBitrateKbps: 256,
         clearError: true,
       );
+      _armPlaybackWatchdog(generation, allowStreamRecovery: false);
       return;
     }
 
     if (engine == null) {
+      _isLoadingTrack = false;
       return;
     }
 
@@ -621,7 +715,14 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       }
 
       if (!ref.mounted || generation != _loadGeneration) return;
+      _isLoadingTrack = false;
       _activeStreams = streams;
+
+      final PlaybackMode resolvedMode =
+          (effectiveMode == PlaybackMode.video &&
+                  !engine.hasLoadedVideoFor(streams.videoId))
+              ? PlaybackMode.audio
+              : effectiveMode;
 
       ref.read(audioHandlerProvider)?.updateNowPlaying(
             playableTrack,
@@ -629,16 +730,19 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
           );
 
       state = state.copyWith(
-        mode: effectiveMode,
-        isBuffering: false,
+        mode: resolvedMode,
+        isPlaying: engine.isPlaying,
+        isBuffering: engine.isBuffering,
         hasActiveStream: true,
         videoQualityLabel: streams.videoQualityLabel,
         audioBitrateKbps: streams.audioBitrateKbps,
         clearError: true,
       );
+      _armPlaybackWatchdog(generation, allowStreamRecovery: true);
       _prefetchNextInQueue();
     } catch (error) {
       if (!ref.mounted || generation != _loadGeneration) return;
+      _isLoadingTrack = false;
       // Si el usuario estaba sin internet en modo Video pero tiene la canción
       // descargada localmente, reproducir el audio offline automáticamente.
       if (localOfflinePath != null) {
@@ -754,16 +858,22 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   }
 
   /// Switch instantáneo Audio HD <-> Video HD manteniendo el mismo segundo exacto.
-  Future<void> togglePlaybackMode() async {
-    if (state.isSwitchingMode) return;
-    if (!state.currentTrack.hasOfficialVideo &&
-        state.mode == PlaybackMode.audio) {
-      return;
-    }
-
+  Future<void> togglePlaybackMode() {
     final PlaybackMode targetMode = state.mode == PlaybackMode.audio
         ? PlaybackMode.video
         : PlaybackMode.audio;
+    return setPlaybackMode(targetMode);
+  }
+
+  /// Cambia explícitamente entre Audio HD y Video HD (usado tanto por el switch
+  /// superior como por el gesto horizontal deslizable en móvil).
+  Future<void> setPlaybackMode(PlaybackMode targetMode) async {
+    if (state.isSwitchingMode) return;
+    if (state.mode == targetMode) return;
+    if (targetMode == PlaybackMode.video &&
+        !state.currentTrack.hasOfficialVideo) {
+      return;
+    }
 
     // En Web el IFrame persistente mantiene el stream activo: cambio instantáneo en 0 ms.
     if (_useWebYouTube) {
@@ -792,6 +902,10 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     // el cambio entre Audio y Video es instantáneo (0 ms), sin recargar ni trabarse.
     if (state.hasActiveStream &&
         engine.hasLoadedVideoFor(state.currentTrack.videoId)) {
+      if (targetMode == PlaybackMode.video) {
+        await engine.ensureVideoTrackActive();
+      }
+      if (!ref.mounted) return;
       state = state.copyWith(
         mode: targetMode,
         isSwitchingMode: false,

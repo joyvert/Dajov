@@ -15,8 +15,8 @@ class _ProxiedSource {
 ///
 /// YouTube (`googlevideo.com`) rechaza peticiones `GET` completas sin `Range`
 /// en clientes móviles (`ANDROID` / `IOS`) con `403 Forbidden`. Este proxy traduce
-/// las peticiones de `libmpv` / `ffmpeg` en descargas por bloques `Range` de
-/// 512 KB directamente contra el CDN de Google desde la IP del usuario.
+/// las peticiones de `libmpv` / `ffmpeg` en descargas por bloques `Range`
+/// con timeouts estrictos y reintento automático de bloques para evitar bloqueos.
 class LocalStreamProxy {
   LocalStreamProxy._();
 
@@ -24,12 +24,13 @@ class LocalStreamProxy {
 
   static const int _initialChunkSize = 256 * 1024;
   static const int _chunkSize = 1024 * 1024;
-  static const int _maxRegisteredEntries = 40;
+  static const int _maxRegisteredEntries = 60;
+  static const Duration _chunkTimeout = Duration(seconds: 12);
 
   HttpServer? _server;
   Future<void>? _startingFuture;
   final HttpClient _httpClient = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 12);
+    ..connectionTimeout = const Duration(seconds: 10);
 
   final Map<String, _ProxiedSource> _sources = <String, _ProxiedSource>{};
   int _counter = 0;
@@ -113,7 +114,6 @@ class LocalStreamProxy {
       final bool isRangeRequest = rangeHeader != null && rangeHeader.trim().isNotEmpty;
       final bool isHead = request.method.toUpperCase() == 'HEAD';
 
-      // Primer bloque ligero (256 KB al inicio) para entregar el primer audio casi al instante.
       final int firstStart = parsedRange.start;
       final int targetInitialSize =
           firstStart == 0 ? _initialChunkSize : _chunkSize;
@@ -123,7 +123,7 @@ class LocalStreamProxy {
               : firstStart + targetInitialSize - 1)
           : firstStart + targetInitialSize - 1;
 
-      final HttpClientResponse firstRes = await _fetchChunk(
+      final HttpClientResponse firstRes = await _fetchChunkWithRetry(
         source,
         start: firstStart,
         end: isHead ? firstStart : firstChunkEnd,
@@ -183,14 +183,26 @@ class LocalStreamProxy {
         }),
       );
 
-      int cursor = firstStart;
-      await for (final List<int> chunk in firstRes) {
-        if (clientClosed) break;
-        request.response.add(chunk);
-        cursor += chunk.length;
+      bool writeChunkSafe(List<int> chunk) {
+        if (clientClosed) return false;
+        try {
+          request.response.add(chunk);
+          return true;
+        } catch (_) {
+          clientClosed = true;
+          return false;
+        }
       }
 
-      // Continuar transmitiendo en bloques de 512 KB hasta completar el rango solicitado.
+      int cursor = firstStart;
+      final ({int bytesWritten, bool completed}) firstPipe = await _pipeResponse(
+        firstRes,
+        onChunk: writeChunkSafe,
+      );
+      cursor += firstPipe.bytesWritten;
+
+      // Continuar transmitiendo en bloques de 1 MB hasta completar el rango solicitado,
+      // con timeout por bloque y reintento único en cortes transitorios.
       while (!clientClosed &&
           (totalLength == null || cursor <= effectiveEnd)) {
         final int nextEnd = totalLength != null
@@ -201,11 +213,16 @@ class LocalStreamProxy {
 
         if (nextEnd < cursor) break;
 
-        final HttpClientResponse nextRes = await _fetchChunk(
-          source,
-          start: cursor,
-          end: nextEnd,
-        );
+        HttpClientResponse? nextRes;
+        try {
+          nextRes = await _fetchChunkWithRetry(
+            source,
+            start: cursor,
+            end: nextEnd,
+          );
+        } catch (_) {
+          break;
+        }
 
         if (nextRes.statusCode != HttpStatus.ok &&
             nextRes.statusCode != HttpStatus.partialContent) {
@@ -213,27 +230,66 @@ class LocalStreamProxy {
           break;
         }
 
-        int received = 0;
-        await for (final List<int> chunk in nextRes) {
-          if (clientClosed) break;
-          request.response.add(chunk);
-          received += chunk.length;
-        }
+        final ({int bytesWritten, bool completed}) piped = await _pipeResponse(
+          nextRes,
+          onChunk: writeChunkSafe,
+        );
+        if (piped.bytesWritten == 0) break;
+        cursor += piped.bytesWritten;
 
-        if (received == 0) break;
-        cursor += received;
+        if (!piped.completed && !clientClosed) {
+          // Intentar reanudar desde el último offset recibido si hubo timeout parcial.
+          continue;
+        }
 
         if (nextRes.statusCode == HttpStatus.ok && totalLength == null) {
           break;
         }
       }
 
-      await request.response.flush();
+      if (!clientClosed) {
+        await request.response.flush();
+      }
       await request.response.close();
     } catch (_) {
       try {
         await request.response.close();
       } catch (_) {}
+    }
+  }
+
+  Future<({int bytesWritten, bool completed})> _pipeResponse(
+    HttpClientResponse response, {
+    required bool Function(List<int> chunk) onChunk,
+  }) async {
+    int written = 0;
+    final StreamIterator<List<int>> iterator =
+        StreamIterator<List<int>>(response);
+    try {
+      while (await iterator.moveNext().timeout(_chunkTimeout)) {
+        final List<int> chunk = iterator.current;
+        if (!onChunk(chunk)) {
+          return (bytesWritten: written, completed: false);
+        }
+        written += chunk.length;
+      }
+      return (bytesWritten: written, completed: true);
+    } catch (_) {
+      return (bytesWritten: written, completed: false);
+    } finally {
+      unawaited(iterator.cancel());
+    }
+  }
+
+  Future<HttpClientResponse> _fetchChunkWithRetry(
+    _ProxiedSource source, {
+    required int start,
+    required int end,
+  }) async {
+    try {
+      return await _fetchChunk(source, start: start, end: end);
+    } catch (_) {
+      return _fetchChunk(source, start: start, end: end);
     }
   }
 
@@ -243,12 +299,13 @@ class LocalStreamProxy {
     required int end,
   }) async {
     final Uri uri = Uri.parse(source.remoteUrl);
-    final HttpClientRequest req = await _httpClient.getUrl(uri);
+    final HttpClientRequest req =
+        await _httpClient.getUrl(uri).timeout(_chunkTimeout);
     source.headers.forEach((String k, String v) {
       req.headers.set(k, v);
     });
     req.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
-    return req.close();
+    return req.close().timeout(_chunkTimeout);
   }
 
   static ({int start, int? end}) _parseRangeHeader(String? header) {

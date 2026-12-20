@@ -40,6 +40,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   LibrarySection? _highlightedSection;
   Timer? _highlightTimer;
   int _lastHandledFocusTick = 0;
+  bool _favoritesExpanded = false;
 
   @override
   void initState() {
@@ -74,6 +75,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     _highlightTimer?.cancel();
     setState(() {
       _highlightedSection = section;
+      if (section == LibrarySection.favorites) {
+        _favoritesExpanded = true;
+      }
     });
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -379,8 +383,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 key: _favoritesSectionKey,
                 title: 'Favoritos guardados',
                 isHighlighted: _highlightedSection == LibrarySection.favorites,
-                trailingAction: (!kIsWeb && favorites.isNotEmpty)
-                    ? TextButton.icon(
+                trailingAction: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (!kIsWeb && favorites.isNotEmpty)
+                      TextButton.icon(
                         onPressed: () => unawaited(
                           ref
                               .read(offlineDownloadsProvider.notifier)
@@ -402,297 +409,324 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 offlineState.isTrackDownloaded(t.id),
                           )
                               ? 'Offline listo'
-                              : 'Descargar todas',
+                              : 'Descargar',
                           style: const TextStyle(color: DajovColors.cyanBright),
                         ),
-                      )
-                    : null,
-                child: favorites.isEmpty
-                    ? DajovGlassContainer.panel(
-                        padding: const EdgeInsets.all(20),
+                      ),
+                    const SizedBox(width: 4),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor:
+                            DajovColors.cyan.withValues(alpha: 0.16),
+                        foregroundColor: DajovColors.cyanBright,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          side: BorderSide(
+                            color: DajovColors.cyan.withValues(alpha: 0.45),
+                          ),
+                        ),
+                      ),
+                      onPressed: () => setState(
+                        () => _favoritesExpanded = !_favoritesExpanded,
+                      ),
+                      icon: AnimatedRotation(
+                        turns: _favoritesExpanded ? 0.5 : 0.0,
+                        duration: const Duration(milliseconds: 220),
+                        child: const Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 18,
+                        ),
+                      ),
+                      label: Text(
+                        _favoritesExpanded ? 'Ocultar' : 'Desplegar',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    InkWell(
+                      onTap: () => setState(
+                        () => _favoritesExpanded = !_favoritesExpanded,
+                      ),
+                      borderRadius: BorderRadius.circular(18),
+                      child: DajovGlassContainer.panel(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
                         child: Row(
                           children: <Widget>[
-                            const Icon(
-                              Icons.favorite_border_rounded,
-                              color: DajovColors.cyan,
-                              size: 26,
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: DajovColors.cyan.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.favorite_rounded,
+                                color: DajovColors.cyan,
+                                size: 22,
+                              ),
                             ),
                             const SizedBox(width: 14),
                             Expanded(
-                              child: Text(
-                                'Aún no has marcado canciones como favoritas. Toca el corazón en el reproductor para guardarlas aquí.',
-                                style: Theme.of(context).textTheme.bodyMedium,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    favorites.isEmpty
+                                        ? '0 canciones guardadas'
+                                        : (favorites.length == 1
+                                            ? '1 canción guardada'
+                                            : '${favorites.length} canciones guardadas'),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(
+                                          color: DajovColors.textPrimary,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                  ),
+                                  Text(
+                                    _favoritesExpanded
+                                        ? 'Toca Ocultar para contraer la lista'
+                                        : 'Toca Desplegar para ver tus canciones guardadas',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: DajovColors.textSecondary,
+                                        ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
                         ),
-                      )
-                    : Column(
-                        children: favorites
-                            .map(
-                              (DajovTrack track) => Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: InkWell(
-                                  onTap: () => unawaited(
-                                    ref
-                                        .read(playerUiProvider.notifier)
-                                        .selectTrack(track, queue: favorites),
-                                  ),
-                                  borderRadius: BorderRadius.circular(18),
-                                  child: DajovGlassContainer.panel(
-                                    padding: const EdgeInsets.all(12),
-                                    child: Row(
-                                      children: <Widget>[
-                                        TrackArtwork(
-                                          track: track,
-                                          size: 50,
-                                          borderRadius: 12,
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: <Widget>[
-                                              Text(
-                                                track.title,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .titleSmall
-                                                    ?.copyWith(
-                                                      color: track.id ==
-                                                              activeTrack.id
-                                                          ? DajovColors
-                                                              .cyanBright
-                                                          : DajovColors
-                                                              .textPrimary,
-                                                    ),
-                                              ),
-                                              Text(
-                                                track.artist,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodySmall,
-                                              ),
-                                            ],
+                      ),
+                    ),
+                    AnimatedCrossFade(
+                      firstChild: const SizedBox.shrink(),
+                      secondChild: Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: favorites.isEmpty
+                            ? DajovGlassContainer.panel(
+                                padding: const EdgeInsets.all(18),
+                                child: Text(
+                                  'Aún no has marcado canciones como favoritas. Toca el corazón en el reproductor para guardarlas aquí.',
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                              )
+                            : Column(
+                                children: favorites
+                                    .map(
+                                      (DajovTrack track) => Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 10),
+                                        child: InkWell(
+                                          onTap: () => unawaited(
+                                            ref
+                                                .read(playerUiProvider.notifier)
+                                                .selectTrack(
+                                                  track,
+                                                  queue: favorites,
+                                                ),
                                           ),
-                                        ),
-                                        if (!kIsWeb)
-                                          offlineState.isTrackDownloading(
-                                            track.id,
-                                          )
-                                              ? Padding(
-                                                  padding: const EdgeInsets.all(
-                                                    10,
-                                                  ),
-                                                  child: SizedBox(
-                                                    width: 16,
-                                                    height: 16,
-                                                    child:
-                                                        CircularProgressIndicator(
-                                                      value: offlineState
-                                                          .progressForTrack(
-                                                        track.id,
+                                          borderRadius:
+                                              BorderRadius.circular(18),
+                                          child: DajovGlassContainer.panel(
+                                            padding: const EdgeInsets.all(12),
+                                            child: Row(
+                                              children: <Widget>[
+                                                TrackArtwork(
+                                                  track: track,
+                                                  size: 50,
+                                                  borderRadius: 12,
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: <Widget>[
+                                                      Text(
+                                                        track.title,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .titleSmall
+                                                            ?.copyWith(
+                                                              color: track.id ==
+                                                                      activeTrack
+                                                                          .id
+                                                                  ? DajovColors
+                                                                      .cyanBright
+                                                                  : DajovColors
+                                                                      .textPrimary,
+                                                            ),
                                                       ),
-                                                      strokeWidth: 2.2,
-                                                      color: DajovColors
-                                                          .cyanBright,
-                                                    ),
-                                                  ),
-                                                )
-                                              : IconButton(
-                                                  tooltip: offlineState
-                                                          .isTrackDownloaded(
-                                                        track.id,
-                                                      )
-                                                      ? 'Disponible sin internet (toca para quitar)'
-                                                      : 'Descargar para escuchar offline',
-                                                  onPressed: () {
-                                                    final OfflineDownloadsNotifier
-                                                        dl = ref.read(
-                                                      offlineDownloadsProvider
-                                                          .notifier,
-                                                    );
-                                                    if (offlineState
-                                                        .isTrackDownloaded(
-                                                      track.id,
-                                                    )) {
-                                                      unawaited(
-                                                        dl.removeTrackDownload(
-                                                          track.id,
-                                                        ),
-                                                      );
-                                                    } else {
-                                                      unawaited(
-                                                        dl.downloadTrack(track),
-                                                      );
-                                                    }
-                                                  },
-                                                  icon: Icon(
-                                                    offlineState
-                                                            .isTrackDownloaded(
-                                                          track.id,
-                                                        )
-                                                        ? Icons
-                                                            .download_for_offline_rounded
-                                                        : Icons
-                                                            .download_for_offline_outlined,
-                                                    color: offlineState
-                                                            .isTrackDownloaded(
-                                                          track.id,
-                                                        )
-                                                        ? DajovColors.cyanBright
-                                                        : DajovColors
-                                                            .textSecondary,
+                                                      Text(
+                                                        track.artist,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .bodySmall,
+                                                      ),
+                                                    ],
                                                   ),
                                                 ),
-                                        IconButton(
-                                          tooltip: 'Añadir a un álbum',
-                                          onPressed: () => unawaited(
-                                            showAddToAlbumDialog(
-                                              context,
-                                              track: track,
+                                                if (!kIsWeb)
+                                                  offlineState
+                                                          .isTrackDownloading(
+                                                    track.id,
+                                                  )
+                                                      ? Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .all(10),
+                                                          child: SizedBox(
+                                                            width: 16,
+                                                            height: 16,
+                                                            child:
+                                                                CircularProgressIndicator(
+                                                              value: offlineState
+                                                                  .progressForTrack(
+                                                                track.id,
+                                                              ),
+                                                              strokeWidth: 2.2,
+                                                              color: DajovColors
+                                                                  .cyanBright,
+                                                            ),
+                                                          ),
+                                                        )
+                                                      : IconButton(
+                                                          tooltip: offlineState
+                                                                  .isTrackDownloaded(
+                                                            track.id,
+                                                          )
+                                                              ? 'Disponible sin internet (toca para quitar)'
+                                                              : 'Descargar para escuchar offline',
+                                                          onPressed: () {
+                                                            final OfflineDownloadsNotifier
+                                                                dl = ref.read(
+                                                              offlineDownloadsProvider
+                                                                  .notifier,
+                                                            );
+                                                            if (offlineState
+                                                                .isTrackDownloaded(
+                                                              track.id,
+                                                            )) {
+                                                              unawaited(
+                                                                dl.removeTrackDownload(
+                                                                  track.id,
+                                                                ),
+                                                              );
+                                                            } else {
+                                                              unawaited(
+                                                                dl.downloadTrack(
+                                                                  track,
+                                                                ),
+                                                              );
+                                                            }
+                                                          },
+                                                          icon: Icon(
+                                                            offlineState
+                                                                    .isTrackDownloaded(
+                                                              track.id,
+                                                            )
+                                                                ? Icons
+                                                                    .download_for_offline_rounded
+                                                                : Icons
+                                                                    .download_for_offline_outlined,
+                                                            color: offlineState
+                                                                    .isTrackDownloaded(
+                                                              track.id,
+                                                            )
+                                                                ? DajovColors
+                                                                    .cyanBright
+                                                                : DajovColors
+                                                                    .textSecondary,
+                                                          ),
+                                                        ),
+                                                IconButton(
+                                                  tooltip: 'Añadir a un álbum',
+                                                  onPressed: () => unawaited(
+                                                    showAddToAlbumDialog(
+                                                      context,
+                                                      track: track,
+                                                    ),
+                                                  ),
+                                                  icon: const Icon(
+                                                    Icons.playlist_add_rounded,
+                                                    color: DajovColors
+                                                        .textSecondary,
+                                                  ),
+                                                ),
+                                                IconButton(
+                                                  tooltip:
+                                                      'Quitar de favoritos',
+                                                  onPressed: () =>
+                                                      unawaited(() async {
+                                                    final bool allowed =
+                                                        await requireCloudSignIn(
+                                                      context,
+                                                      actionDescription:
+                                                          'Inicia sesión para gestionar tus canciones favoritas.',
+                                                    );
+                                                    if (allowed) {
+                                                      ref
+                                                          .read(
+                                                            playerUiProvider
+                                                                .notifier,
+                                                          )
+                                                          .toggleFavorite(
+                                                            track.id,
+                                                            track: track,
+                                                          );
+                                                    }
+                                                  }()),
+                                                  icon: const Icon(
+                                                    Icons.favorite_rounded,
+                                                    color: DajovColors.cyan,
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                          icon: const Icon(
-                                            Icons.playlist_add_rounded,
-                                            color: DajovColors.textSecondary,
-                                          ),
                                         ),
-                                        IconButton(
-                                          tooltip: 'Quitar de favoritos',
-                                          onPressed: () => unawaited(() async {
-                                            final bool allowed =
-                                                await requireCloudSignIn(
-                                              context,
-                                              actionDescription:
-                                                  'Inicia sesión para gestionar tus canciones favoritas.',
-                                            );
-                                            if (allowed) {
-                                              ref
-                                                  .read(
-                                                    playerUiProvider.notifier,
-                                                  )
-                                                  .toggleFavorite(
-                                                    track.id,
-                                                    track: track,
-                                                  );
-                                            }
-                                          }()),
-                                          icon: const Icon(
-                                            Icons.favorite_rounded,
-                                            color: DajovColors.cyan,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                                      ),
+                                    )
+                                    .toList(growable: false),
                               ),
-                            )
-                            .toList(growable: false),
                       ),
+                      crossFadeState: _favoritesExpanded
+                          ? CrossFadeState.showSecond
+                          : CrossFadeState.showFirst,
+                      duration: const Duration(milliseconds: 260),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 22),
-              if (!kIsWeb && offlineState.downloadedTracks.isNotEmpty) ...<Widget>[
-                _LibrarySectionContainer(
-                  title:
-                      'Descargas offline (${offlineState.downloadedTracks.length})',
-                  isHighlighted: false,
-                  child: Column(
-                    children: offlineState.downloadedTracks.values
-                        .map((record) {
-                          final DajovTrack track = record.track;
-                          final List<DajovTrack> offlineQueue = offlineState
-                              .downloadedTracks.values
-                              .map((r) => r.track)
-                              .toList(growable: false);
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: InkWell(
-                              onTap: () => unawaited(
-                                ref
-                                    .read(playerUiProvider.notifier)
-                                    .selectTrack(track, queue: offlineQueue),
-                              ),
-                              borderRadius: BorderRadius.circular(18),
-                              child: DajovGlassContainer.panel(
-                                padding: const EdgeInsets.all(12),
-                                child: Row(
-                                  children: <Widget>[
-                                    TrackArtwork(
-                                      track: track,
-                                      size: 50,
-                                      borderRadius: 12,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: <Widget>[
-                                          Text(
-                                            track.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .titleSmall
-                                                ?.copyWith(
-                                                  color:
-                                                      track.id == activeTrack.id
-                                                          ? DajovColors
-                                                              .cyanBright
-                                                          : DajovColors
-                                                              .textPrimary,
-                                                ),
-                                          ),
-                                          Text(
-                                            track.artist,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const Icon(
-                                      Icons.offline_pin_rounded,
-                                      color: DajovColors.cyanBright,
-                                      size: 20,
-                                    ),
-                                    IconButton(
-                                      tooltip: 'Quitar descarga offline',
-                                      onPressed: () => unawaited(
-                                        ref
-                                            .read(
-                                              offlineDownloadsProvider.notifier,
-                                            )
-                                            .removeTrackDownload(track.id),
-                                      ),
-                                      icon: const Icon(
-                                        Icons.delete_outline_rounded,
-                                        color: DajovColors.textSecondary,
-                                        size: 20,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        })
-                        .toList(growable: false),
-                  ),
-                ),
-                const SizedBox(height: 22),
-              ],
               _LibrarySectionContainer(
                 key: _dedicationsSectionKey,
                 title: 'Dedicatorias ocultas',
