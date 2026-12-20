@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 Future<void> showAlbumDetailModal(
   BuildContext context, {
   required String albumId,
+  DajovAlbum? initialAlbum,
 }) {
   return Navigator.of(context).push<void>(
     PageRouteBuilder<void>(
@@ -32,7 +33,10 @@ Future<void> showAlbumDetailModal(
         Animation<double> animation,
         Animation<double> secondaryAnimation,
       ) {
-        return _AlbumDetailScreen(albumId: albumId);
+        return _AlbumDetailScreen(
+          albumId: albumId,
+          initialAlbum: initialAlbum,
+        );
       },
       transitionsBuilder: (
         BuildContext routeContext,
@@ -61,9 +65,13 @@ Future<void> showAlbumDetailModal(
 }
 
 class _AlbumDetailScreen extends ConsumerStatefulWidget {
-  const _AlbumDetailScreen({required this.albumId});
+  const _AlbumDetailScreen({
+    required this.albumId,
+    this.initialAlbum,
+  });
 
   final String albumId;
+  final DajovAlbum? initialAlbum;
 
   @override
   ConsumerState<_AlbumDetailScreen> createState() => _AlbumDetailScreenState();
@@ -82,13 +90,14 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final DajovAlbum? album = ref
-          .read(albumsProvider)
-          .allAlbums
-          .cast<DajovAlbum?>()
-          .firstWhere(
-            (DajovAlbum? item) => item?.id == widget.albumId,
-            orElse: () => null,
-          );
+              .read(albumsProvider)
+              .allAlbums
+              .cast<DajovAlbum?>()
+              .firstWhere(
+                (DajovAlbum? item) => item?.id == widget.albumId,
+                orElse: () => null,
+              ) ??
+          widget.initialAlbum;
       if (album != null && album.tracks.isNotEmpty) {
         final PlayerUiNotifier player = ref.read(playerUiProvider.notifier);
         for (final DajovTrack t in album.tracks.take(2)) {
@@ -274,11 +283,12 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
   Widget build(BuildContext context) {
     final AlbumsState albumsState = ref.watch(albumsProvider);
     final DajovAlbum? album = albumsState.allAlbums
-        .cast<DajovAlbum?>()
-        .firstWhere(
-          (DajovAlbum? item) => item?.id == widget.albumId,
-          orElse: () => null,
-        );
+            .cast<DajovAlbum?>()
+            .firstWhere(
+              (DajovAlbum? item) => item?.id == widget.albumId,
+              orElse: () => null,
+            ) ??
+        widget.initialAlbum;
 
     if (album == null) {
       return const Scaffold(

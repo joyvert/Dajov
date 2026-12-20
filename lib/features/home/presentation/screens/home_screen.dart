@@ -44,9 +44,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _selectedFilter = 'Todo';
 
   void _selectFilter(String label) {
+    final bool sameGenre = _selectedFilter == label;
     setState(() => _selectedFilter = label);
     if (label != 'Tus álbumes') {
-      unawaited(ref.read(homeRecommendationsProvider.notifier).refresh(genre: label));
+      unawaited(
+        ref.read(homeRecommendationsProvider.notifier).refresh(
+              genre: label,
+              forceFresh: sameGenre,
+            ),
+      );
     }
   }
 
@@ -113,11 +119,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final bool isAll = _selectedFilter == 'Todo';
     final bool isOnlyMine = _selectedFilter == 'Tus álbumes';
 
-    final List<DajovAlbum> filteredMixes = isAll
+    final List<DajovAlbum> staticFilteredMixes = isAll
         ? albumsState.dailyMixes
         : albumsState.dailyMixes
             .where((DajovAlbum a) => a.genre == _selectedFilter)
             .toList(growable: false);
+
+    final List<DajovAlbum> filteredMixes = <DajovAlbum>[
+      ...staticFilteredMixes,
+      if (!isOnlyMine && recState.activeGenre == _selectedFilter)
+        ...recState.dynamicMixes,
+    ];
 
     final List<DajovAlbum> filteredAlbums = isAll
         ? albumsState.recommendedAlbums
@@ -334,7 +346,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       userName: userName,
                       isRefreshing: recState.isRefreshing,
                       onShuffleDiscover: () => unawaited(
-                        ref.read(homeRecommendationsProvider.notifier).refresh(),
+                        ref
+                            .read(homeRecommendationsProvider.notifier)
+                            .refresh(forceFresh: true),
                       ),
                     ),
                     if (!isOnlyMine && liveTracks.isNotEmpty) ...<Widget>[
@@ -350,7 +364,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             : () => unawaited(
                                   ref
                                       .read(homeRecommendationsProvider.notifier)
-                                      .refresh(),
+                                      .refresh(forceFresh: true),
                                 ),
                       ),
                       const SizedBox(height: 12),
@@ -384,6 +398,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           );
                         },
                       ),
+                      if (liveTracks.length < 96) ...<Widget>[
+                        const SizedBox(height: 14),
+                        Center(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: DajovColors.cyanBright,
+                              side: BorderSide(
+                                color: DajovColors.cyan.withValues(alpha: 0.5),
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(22),
+                              ),
+                            ),
+                            onPressed: recState.isLoadingMore
+                                ? null
+                                : () => unawaited(
+                                      ref
+                                          .read(
+                                            homeRecommendationsProvider
+                                                .notifier,
+                                          )
+                                          .loadMore(),
+                                    ),
+                            icon: recState.isLoadingMore
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: DajovColors.cyanBright,
+                                    ),
+                                  )
+                                : const Icon(Icons.auto_awesome_rounded,
+                                    size: 16),
+                            label: Text(
+                              recState.isLoadingMore
+                                  ? 'Descubriendo más...'
+                                  : 'Cargar más de $_selectedFilter',
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ] else ...<Widget>[
                     // Desktop/Tablet: tarjeta de bienvenida animada + 6 accesos rápidos
@@ -392,7 +452,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       userName: userName,
                       isRefreshing: recState.isRefreshing,
                       onShuffleDiscover: () => unawaited(
-                        ref.read(homeRecommendationsProvider.notifier).refresh(),
+                        ref
+                            .read(homeRecommendationsProvider.notifier)
+                            .refresh(forceFresh: true),
                       ),
                     ),
                     const SizedBox(height: 18),
@@ -445,7 +507,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           width: cardWidth,
                           showMixStrip: true,
                           onTap: () => unawaited(
-                            showAlbumDetailModal(context, albumId: mix.id),
+                            showAlbumDetailModal(
+                              context,
+                              albumId: mix.id,
+                              initialAlbum: mix,
+                            ),
                           ),
                           onPlayPressed: () => _playAlbum(mix),
                         );
@@ -495,7 +561,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           : () => unawaited(
                                 ref
                                     .read(homeRecommendationsProvider.notifier)
-                                    .refresh(),
+                                    .refresh(forceFresh: true),
                               ),
                     ),
                     const SizedBox(height: 12),
@@ -528,6 +594,53 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         );
                       },
                     ),
+                    if (liveTracks.length < 96) ...<Widget>[
+                      const SizedBox(height: 16),
+                      Center(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: DajovColors.cyanBright,
+                            side: BorderSide(
+                              color: DajovColors.cyan.withValues(alpha: 0.5),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 12,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(22),
+                            ),
+                          ),
+                          onPressed: recState.isLoadingMore
+                              ? null
+                              : () => unawaited(
+                                    ref
+                                        .read(
+                                          homeRecommendationsProvider.notifier,
+                                        )
+                                        .loadMore(),
+                                  ),
+                          icon: recState.isLoadingMore
+                              ? const SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: DajovColors.cyanBright,
+                                  ),
+                                )
+                              : const Icon(Icons.auto_awesome_rounded,
+                                  size: 18),
+                          label: Text(
+                            recState.isLoadingMore
+                                ? 'Buscando más canciones...'
+                                : (isAll
+                                    ? 'Cargar más recomendaciones'
+                                    : 'Cargar más canciones de $_selectedFilter'),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
 
                   if (isAll) ...<Widget>[
