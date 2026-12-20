@@ -48,7 +48,7 @@
       cursor: pointer;
     }
     button:disabled { opacity: 0.6; cursor: default; }
-    .err { margin-top: 14px; color: #FF6B81; font-size: 13px; display: none; }
+    .err { margin-top: 14px; color: #FF6B81; font-size: 13px; display: none; word-break: break-word; }
   </style>
 </head>
 <body>
@@ -60,87 +60,275 @@
     <div class="err" id="err"></div>
   </div>
   <script type="module">
-    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
-    import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
-
+    const GOOGLE_CLIENT_ID = '973118652726-d76e7123su5a2611lkn6fmjqkcntscso.apps.googleusercontent.com';
     const params = new URLSearchParams(window.location.search);
-    const port = params.get('port');
-    const state = params.get('state') || '';
-    const platform = params.get('platform') || 'desktop';
+    const hashParams = new URLSearchParams(
+      window.location.hash.startsWith('#')
+        ? window.location.hash.slice(1)
+        : window.location.hash
+    );
 
     const btn = document.getElementById('btn');
     const statusEl = document.getElementById('status');
     const errEl = document.getElementById('err');
 
-    const app = initializeApp({
-      apiKey: 'AIzaSyBxFt73e4m12PksE4vum5v2Fo8r3dzoMEQ',
-      authDomain: 'dajov-f86d5.firebaseapp.com',
-      projectId: 'dajov-f86d5',
-      appId: '1:973118652726:web:bc1216fa28afd59b287397'
-    });
-    const auth = getAuth(app);
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
+    const host = window.location.hostname.toLowerCase();
+    const isFirebaseHosted =
+      host.endsWith('.web.app') || host.endsWith('.firebaseapp.com');
 
-    async function completeWithResult(result) {
-      if (!result) return false;
-      const cred = GoogleAuthProvider.credentialFromResult(result);
-      const idToken = cred && cred.idToken ? cred.idToken : '';
-      const accessToken = cred && cred.accessToken ? cred.accessToken : '';
-      if (!idToken) return false;
+    function showError(msg) {
+      btn.disabled = false;
+      errEl.style.display = 'block';
+      errEl.textContent = msg;
+    }
 
+    function base64UrlEncode(str) {
+      const bytes = new TextEncoder().encode(str);
+      let binary = '';
+      for (const b of bytes) binary += String.fromCharCode(b);
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function base64UrlDecode(str) {
+      const padded = str.replace(/-/g, '+').replace(/_/g, '/');
+      const padLen = (4 - (padded.length % 4)) % 4;
+      const binary = atob(padded + '='.repeat(padLen));
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+      return new TextDecoder().decode(bytes);
+    }
+
+    function makeNonce() {
+      const arr = new Uint8Array(16);
+      if (window.crypto && window.crypto.getRandomValues) {
+        window.crypto.getRandomValues(arr);
+      } else {
+        for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+      }
+      return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function deliverToLocalLoopback({ port, state, platform, idToken, accessToken }) {
       const cb = new URL(`http://127.0.0.1:${port}/callback`);
-      cb.searchParams.set('state', state);
+      cb.searchParams.set('state', state || '');
+      cb.searchParams.set('platform', platform || 'desktop');
       cb.searchParams.set('idToken', idToken);
       if (accessToken) cb.searchParams.set('accessToken', accessToken);
 
       statusEl.textContent = '¡Sesión conectada! Volviendo a Dajov...';
       if (platform === 'android') {
         try {
-          await fetch(cb.toString(), { mode: 'cors' });
-        } catch (_) {}
-        window.location.href = 'dajov://auth-done';
-        return true;
+          const resp = await fetch(cb.toString(), { mode: 'cors' });
+          if (resp.ok) {
+            window.location.href = 'dajov://auth-done';
+            return;
+          }
+        } catch (_) {
+          // Respaldo por navegación directa si el navegador restringe fetch a 127.0.0.1
+        }
+        window.location.replace(cb.toString());
+        return;
       }
 
       window.location.replace(cb.toString());
-      return true;
     }
 
-    async function runLogin() {
+    function startDirectGoogleOAuth({ port, appState, platform }) {
       if (!port) {
-        errEl.style.display = 'block';
-        errEl.textContent = 'Puerto local no especificado.';
+        showError('Puerto local no especificado.');
         return;
       }
       btn.disabled = true;
       errEl.style.display = 'none';
-      statusEl.textContent = 'Elige tu cuenta de Google...';
+      statusEl.textContent = 'Abriendo selector de cuenta de Google...';
+
+      const encodedState = base64UrlEncode(JSON.stringify({
+        mode: 'native',
+        port: String(port),
+        appState: String(appState || ''),
+        platform: platform || 'desktop',
+      }));
+      const redirectUri = window.location.origin + window.location.pathname;
+      const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      authUrl.searchParams.set('client_id', GOOGLE_CLIENT_ID);
+      authUrl.searchParams.set('redirect_uri', redirectUri);
+      authUrl.searchParams.set('response_type', 'id_token token');
+      authUrl.searchParams.set('scope', 'openid email profile');
+      authUrl.searchParams.set('prompt', 'select_account');
+      authUrl.searchParams.set('nonce', makeNonce());
+      authUrl.searchParams.set('state', encodedState);
+
+      window.location.replace(authUrl.toString());
+    }
+
+    async function handleOAuthHashReturn() {
+      const idToken = hashParams.get('id_token') || '';
+      const accessToken = hashParams.get('access_token') || '';
+      const oauthError = hashParams.get('error') || '';
+      const rawState = hashParams.get('state') || '';
+
+      if (!idToken && !oauthError) return false;
+
+      let payload = null;
       try {
-        const result = await signInWithPopup(auth, provider);
-        await completeWithResult(result);
-      } catch (e) {
-        const code = e && e.code ? e.code : '';
-        if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
-          await signInWithRedirect(auth, provider);
+        if (rawState) payload = JSON.parse(base64UrlDecode(rawState));
+      } catch (_) {}
+
+      if (oauthError) {
+        statusEl.textContent = 'No se completó el inicio de sesión con Google.';
+        showError(oauthError === 'access_denied'
+          ? 'Cancelaste el acceso con Google.'
+          : `Error de Google OAuth: ${oauthError}`);
+        btn.addEventListener('click', () => {
+          if (payload && payload.mode === 'native') {
+            startDirectGoogleOAuth({
+              port: payload.port,
+              appState: payload.appState,
+              platform: payload.platform,
+            });
+          } else if (window.opener) {
+            window.opener.postMessage({
+              type: 'dajov-google-oauth',
+              error: oauthError,
+              state: payload ? payload.appState : rawState,
+            }, window.location.origin);
+            window.close();
+          }
+        });
+        return true;
+      }
+
+      if (!payload) {
+        showError('Estado de autenticación inválido.');
+        return true;
+      }
+
+      // Flujo Web: ventana emergente
+      if (payload.mode === 'web-popup') {
+        if (window.opener) {
+          statusEl.textContent = '¡Sesión conectada! Cerrando ventana...';
+          window.opener.postMessage({
+            type: 'dajov-google-oauth',
+            idToken,
+            accessToken,
+            state: payload.appState || '',
+          }, window.location.origin);
+          setTimeout(() => window.close(), 120);
+          return true;
+        }
+      }
+
+      // Flujo Web: redirección en la misma pestaña (sin popup o respaldo móvil)
+      if (payload.mode === 'web-redirect' || payload.mode === 'web-popup') {
+        const rawBase = payload.basePath || window.location.pathname.replace(/desktop-auth\.html$/, '');
+        const safeBase = rawBase.startsWith('/') ? rawBase : `/${rawBase}`;
+        const target = new URL(window.location.origin + safeBase);
+        const returnHash = new URLSearchParams();
+        returnHash.set('dajov_oauth', '1');
+        returnHash.set('id_token', idToken);
+        if (accessToken) returnHash.set('access_token', accessToken);
+        if (payload.appState) returnHash.set('state', payload.appState);
+        target.hash = returnHash.toString();
+        statusEl.textContent = '¡Sesión conectada! Volviendo a Dajov...';
+        window.location.replace(target.toString());
+        return true;
+      }
+
+      // Flujo nativo (Windows .exe / Android .apk) vía loopback local
+      await deliverToLocalLoopback({
+        port: payload.port,
+        state: payload.appState,
+        platform: payload.platform,
+        idToken,
+        accessToken,
+      });
+      return true;
+    }
+
+    async function runLegacyFirebaseHostingFlow() {
+      const { initializeApp } = await import('https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js');
+      const { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult } =
+        await import('https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js');
+
+      const port = params.get('port');
+      const state = params.get('state') || '';
+      const platform = params.get('platform') || 'desktop';
+
+      const app = initializeApp({
+        apiKey: 'AIzaSyBxFt73e4m12PksE4vum5v2Fo8r3dzoMEQ',
+        authDomain: 'dajov-f86d5.firebaseapp.com',
+        projectId: 'dajov-f86d5',
+        appId: '1:973118652726:web:bc1216fa28afd59b287397'
+      });
+      const auth = getAuth(app);
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+
+      async function completeWithResult(result) {
+        if (!result) return false;
+        const cred = GoogleAuthProvider.credentialFromResult(result);
+        const idToken = cred && cred.idToken ? cred.idToken : '';
+        const accessToken = cred && cred.accessToken ? cred.accessToken : '';
+        if (!idToken) return false;
+        await deliverToLocalLoopback({ port, state, platform, idToken, accessToken });
+        return true;
+      }
+
+      async function runLogin() {
+        if (!port) {
+          showError('Puerto local no especificado.');
           return;
         }
-        btn.disabled = false;
-        statusEl.textContent = 'Pulsa el botón para elegir tu cuenta de Google.';
-        errEl.style.display = 'block';
-        errEl.textContent = (e && e.message) ? e.message : 'No se pudo iniciar sesión.';
+        btn.disabled = true;
+        errEl.style.display = 'none';
+        statusEl.textContent = 'Elige tu cuenta de Google...';
+        try {
+          const result = await signInWithPopup(auth, provider);
+          await completeWithResult(result);
+        } catch (e) {
+          const code = e && e.code ? e.code : '';
+          if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+            await signInWithRedirect(auth, provider);
+            return;
+          }
+          statusEl.textContent = 'Pulsa el botón para elegir tu cuenta de Google.';
+          showError((e && e.message) ? e.message : 'No se pudo iniciar sesión.');
+        }
+      }
+
+      btn.addEventListener('click', runLogin);
+
+      try {
+        const redirectRes = await getRedirectResult(auth);
+        if (!(await completeWithResult(redirectRes)) && platform === 'desktop') {
+          runLogin();
+        }
+      } catch (_) {
+        if (platform === 'desktop') runLogin();
       }
     }
 
-    btn.addEventListener('click', runLogin);
-
-    try {
-      const redirectRes = await getRedirectResult(auth);
-      if (!(await completeWithResult(redirectRes)) && platform === 'desktop') {
-        runLogin();
+    // 1. Si venimos de vuelta desde accounts.google.com con #id_token=...
+    const handledHash = await handleOAuthHashReturn();
+    if (!handledHash) {
+      if (isFirebaseHosted) {
+        // Respaldo compatible cuando se accede a *.web.app / *.firebaseapp.com (con VPN)
+        await runLegacyFirebaseHostingFlow();
+      } else {
+        // Ruta directa sin depender de *.web.app / *.firebaseapp.com (199.36.158.100)
+        const port = params.get('port');
+        const state = params.get('state') || '';
+        const platform = params.get('platform') || 'desktop';
+        btn.addEventListener('click', () => startDirectGoogleOAuth({
+          port,
+          appState: state,
+          platform,
+        }));
+        if (port) {
+          startDirectGoogleOAuth({ port, appState: state, platform });
+        } else {
+          showError('Puerto local no especificado.');
+        }
       }
-    } catch (_) {
-      if (platform === 'desktop') runLogin();
     }
   </script>
 </body>

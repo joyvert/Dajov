@@ -21,8 +21,66 @@ class CachedFavoritesData {
 /// y tus canciones favoritas (listos para reproducir los audios descargados).
 class OfflineAccountCache {
   static const String _profileKey = 'dajov_cached_google_profile_v1';
+  static const String _profileExtrasKeyPrefix = 'dajov_profile_extras_v1_';
   static const String _albumsKeyPrefix = 'dajov_cached_albums_v1_';
   static const String _favoritesKeyPrefix = 'dajov_cached_favorites_v1_';
+
+  Future<({String? displayName, String? photoUrl})> loadUserProfileExtras(
+    String uid,
+  ) async {
+    if (uid.isEmpty) return (displayName: null, photoUrl: null);
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final String? raw = prefs.getString('$_profileExtrasKeyPrefix$uid');
+      if (raw == null || raw.isEmpty) {
+        return (displayName: null, photoUrl: null);
+      }
+      final dynamic decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) {
+        return (displayName: null, photoUrl: null);
+      }
+      final String? name = (decoded['displayName'] as String?)?.trim();
+      final String? photo = (decoded['photoUrl'] as String?)?.trim();
+      return (
+        displayName: (name != null && name.isNotEmpty) ? name : null,
+        photoUrl: (photo != null && photo.isNotEmpty) ? photo : null,
+      );
+    } catch (_) {
+      return (displayName: null, photoUrl: null);
+    }
+  }
+
+  Future<void> saveUserProfileExtras(
+    String uid, {
+    String? displayName,
+    String? photoUrl,
+    bool clearPhoto = false,
+  }) async {
+    if (uid.isEmpty) return;
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final ({String? displayName, String? photoUrl}) existing =
+          await loadUserProfileExtras(uid);
+      final String? nextName =
+          (displayName != null && displayName.trim().isNotEmpty)
+              ? displayName.trim()
+              : existing.displayName;
+      final String? nextPhoto = clearPhoto
+          ? null
+          : ((photoUrl != null && photoUrl.trim().isNotEmpty)
+              ? photoUrl.trim()
+              : existing.photoUrl);
+      await prefs.setString(
+        '$_profileExtrasKeyPrefix$uid',
+        jsonEncode(<String, Object?>{
+          'displayName': nextName,
+          'photoUrl': nextPhoto,
+        }),
+      );
+    } catch (_) {
+      // Ignorar fallos de escritura aislados.
+    }
+  }
 
   Future<DajovUserProfile?> loadCachedProfile() async {
     try {

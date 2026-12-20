@@ -37,6 +37,90 @@ class FirestoreLibrarySyncService {
     );
   }
 
+  /// Sincroniza la identidad de Google SIN sobrescribir la foto ni el nombre
+  /// personalizados que el usuario ya haya guardado en Firestore.
+  Future<({String? displayName, String? photoUrl})> syncIdentityAndFetchExtras(
+    DajovUserProfile googleProfile,
+  ) async {
+    final DocumentReference<Map<String, dynamic>> docRef =
+        _userDoc(googleProfile.uid);
+    final DocumentSnapshot<Map<String, dynamic>> snapshot = await docRef.get();
+    final Map<String, dynamic>? data = snapshot.data();
+
+    final String? customName = (data?['customDisplayName'] as String?)?.trim();
+    final String? storedName = (data?['displayName'] as String?)?.trim();
+    final String? resolvedName = (customName != null && customName.isNotEmpty)
+        ? customName
+        : ((storedName != null && storedName.isNotEmpty) ? storedName : null);
+
+    final String? customPhoto = (data?['customPhotoUrl'] as String?)?.trim();
+    final String? storedPhoto = (data?['photoUrl'] as String?)?.trim();
+    final String? resolvedPhoto = (customPhoto != null && customPhoto.isNotEmpty)
+        ? customPhoto
+        : ((storedPhoto != null && storedPhoto.isNotEmpty) ? storedPhoto : null);
+
+    final Map<String, Object?> patch = <String, Object?>{
+      'uid': googleProfile.uid,
+      'email': googleProfile.email,
+      'updatedAt': FieldValue.serverTimestamp(),
+      if (resolvedName == null && googleProfile.displayName.trim().isNotEmpty)
+        'displayName': googleProfile.displayName.trim(),
+      if (resolvedPhoto == null &&
+          googleProfile.photoUrl != null &&
+          googleProfile.photoUrl!.trim().isNotEmpty)
+        'photoUrl': googleProfile.photoUrl!.trim(),
+    };
+    await docRef.set(patch, SetOptions(merge: true));
+
+    return (
+      displayName: resolvedName,
+      photoUrl: resolvedPhoto,
+    );
+  }
+
+  Future<void> saveCustomDisplayName({
+    required String uid,
+    required String displayName,
+  }) async {
+    final String clean = displayName.trim();
+    await _userDoc(uid).set(
+      <String, Object?>{
+        'customDisplayName': clean,
+        'displayName': clean,
+        'updatedAt': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+  }
+
+  Future<void> saveCustomPhoto({
+    required String uid,
+    required String? photoUrl,
+    String? fallbackGooglePhotoUrl,
+  }) async {
+    final String clean = (photoUrl ?? '').trim();
+    if (clean.isEmpty) {
+      final String fallback = (fallbackGooglePhotoUrl ?? '').trim();
+      await _userDoc(uid).set(
+        <String, Object?>{
+          'customPhotoUrl': FieldValue.delete(),
+          'photoUrl': fallback.isNotEmpty ? fallback : FieldValue.delete(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        SetOptions(merge: true),
+      );
+      return;
+    }
+    await _userDoc(uid).set(
+      <String, Object?>{
+        'customPhotoUrl': clean,
+        'photoUrl': clean,
+        'updatedAt': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
+  }
+
   Future<({String? displayName, String? photoUrl})> fetchProfileExtras(
     String uid,
   ) async {
@@ -47,8 +131,14 @@ class FirestoreLibrarySyncService {
       if (data == null) {
         return (displayName: null, photoUrl: null);
       }
-      final String? name = (data['displayName'] as String?)?.trim();
-      final String? photo = (data['photoUrl'] as String?)?.trim();
+      final String? customName = (data['customDisplayName'] as String?)?.trim();
+      final String? name = (customName != null && customName.isNotEmpty)
+          ? customName
+          : (data['displayName'] as String?)?.trim();
+      final String? customPhoto = (data['customPhotoUrl'] as String?)?.trim();
+      final String? photo = (customPhoto != null && customPhoto.isNotEmpty)
+          ? customPhoto
+          : (data['photoUrl'] as String?)?.trim();
       return (
         displayName: (name != null && name.isNotEmpty) ? name : null,
         photoUrl: (photo != null && photo.isNotEmpty) ? photo : null,

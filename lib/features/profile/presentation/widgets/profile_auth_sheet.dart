@@ -132,18 +132,53 @@ class _ProfileAuthSheet extends ConsumerStatefulWidget {
 class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
   final ImagePicker _imagePicker = ImagePicker();
 
+  String _detectImageMime(Uint8List bytes) {
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    return 'image/jpeg';
+  }
+
   Future<void> _pickAndUpdateProfilePhoto() async {
     try {
       final XFile? picked = await _imagePicker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 320,
-        maxHeight: 320,
-        imageQuality: 78,
+        maxWidth: 280,
+        maxHeight: 280,
+        imageQuality: 74,
       );
       if (picked == null || !mounted) return;
       final Uint8List bytes = await picked.readAsBytes();
       if (bytes.isEmpty || !mounted) return;
-      final String dataUri = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+      final String mime = _detectImageMime(bytes);
+      final String dataUri = 'data:$mime;base64,${base64Encode(bytes)}';
+      if (dataUri.length > 450000) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: DajovColors.petrolElevated,
+            content: Text(
+              'La imagen es demasiado pesada. Elige una foto más ligera.',
+              style: TextStyle(color: DajovColors.textPrimary),
+            ),
+          ),
+        );
+        return;
+      }
       await ref.read(authProfileProvider.notifier).updateProfilePhoto(dataUri);
     } catch (_) {
       if (!mounted) return;

@@ -5,38 +5,55 @@ import 'package:flutter/services.dart';
 
 const MethodChannel _nativeChannel = MethodChannel('com.dajov/updater');
 
-Future<String> _resolveReachableAuthHost() async {
-  const List<String> candidates = <String>[
-    'dajov-f86d5.web.app',
-    'dajov-f86d5.firebaseapp.com',
+const Set<String> _allowedAuthOrigins = <String>{
+  'https://joyvert.github.io',
+  'https://dajov-f86d5.web.app',
+  'https://dajov-f86d5.firebaseapp.com',
+};
+
+typedef _AuthEndpoint = ({String host, String path});
+
+Future<_AuthEndpoint?> _resolveReachableAuthEndpoint() async {
+  // Priorizar GitHub Pages (185.199.x.x) porque muchos ISPs bloquean
+  // la IP de Firebase Hosting 199.36.158.100 (*.web.app y *.firebaseapp.com).
+  const List<_AuthEndpoint> candidates = <_AuthEndpoint>[
+    (host: 'joyvert.github.io', path: '/Dajov/desktop-auth.html'),
+    (host: 'dajov-f86d5.web.app', path: '/desktop-auth.html'),
+    (host: 'dajov-f86d5.firebaseapp.com', path: '/desktop-auth.html'),
   ];
-  for (final String host in candidates) {
+  for (final _AuthEndpoint endpoint in candidates) {
     final HttpClient client = HttpClient()
-      ..connectionTimeout = const Duration(milliseconds: 2400);
+      ..connectionTimeout = const Duration(milliseconds: 2200);
     try {
       final HttpClientRequest req = await client
-          .headUrl(Uri.https(host, '/desktop-auth.html'))
-          .timeout(const Duration(milliseconds: 2600));
+          .headUrl(Uri.https(endpoint.host, endpoint.path))
+          .timeout(const Duration(milliseconds: 2400));
       final HttpClientResponse res =
-          await req.close().timeout(const Duration(milliseconds: 2600));
+          await req.close().timeout(const Duration(milliseconds: 2400));
       await res.drain<void>();
       if (res.statusCode >= 200 && res.statusCode < 400) {
-        return host;
+        return endpoint;
       }
     } catch (_) {
-      // Probar dominio alterno si el ISP bloqueó este host.
+      // Probar siguiente host disponible.
     } finally {
       client.close(force: true);
     }
   }
-  return 'dajov-f86d5.firebaseapp.com';
+  return null;
 }
 
 /// Inicia sesión con Google en Windows y Android mediante un servidor loopback
-/// local (`127.0.0.1`) y la página autorizada en Firebase Hosting (`desktop-auth.html`),
-/// con respaldo automático a `firebaseapp.com` si el ISP bloquea `.web.app`.
+/// local (`127.0.0.1`) y `desktop-auth.html`, priorizando GitHub Pages para no
+/// depender de Firebase Hosting (`199.36.158.100`, bloqueado en varios ISPs).
 Future<({String idToken, String? accessToken})?> signInWithGoogleDesktop() async {
-  final String authHost = await _resolveReachableAuthHost();
+  final _AuthEndpoint? endpoint = await _resolveReachableAuthEndpoint();
+  if (endpoint == null) {
+    throw StateError(
+      'No se pudo conectar al portal de Google (tu red bloquea *.web.app / *.firebaseapp.com y joyvert.github.io aún no responde).',
+    );
+  }
+
   final HttpServer server = await HttpServer.bind(
     InternetAddress.loopbackIPv4,
     0,
@@ -48,12 +65,17 @@ Future<({String idToken, String? accessToken})?> signInWithGoogleDesktop() async
   final StreamSubscription<HttpRequest> sub = server.listen(
     (HttpRequest request) async {
       final String? origin = request.headers.value('origin');
-      final String allowedOrigin = (origin == 'https://dajov-f86d5.web.app' ||
-              origin == 'https://dajov-f86d5.firebaseapp.com')
-          ? origin!
-          : 'https://$authHost';
+      final String allowedOrigin =
+          (origin != null && _allowedAuthOrigins.contains(origin))
+              ? origin
+              : 'https://${endpoint.host}';
       request.response.headers.set('Access-Control-Allow-Origin', allowedOrigin);
-      request.response.headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      request.response.headers
+          .set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      request.response.headers
+          .set('Access-Control-Allow-Headers', 'Content-Type');
+      request.response.headers
+          .set('Access-Control-Allow-Private-Network', 'true');
 
       if (request.method.toUpperCase() == 'OPTIONS') {
         request.response.statusCode = HttpStatus.noContent;
@@ -68,8 +90,11 @@ Future<({String idToken, String? accessToken})?> signInWithGoogleDesktop() async
       }
 
       final String? reqState = request.uri.queryParameters['state'];
+      final String? reqPlatform = request.uri.queryParameters['platform'];
       final String? idToken = request.uri.queryParameters['idToken'];
       final String? accessToken = request.uri.queryParameters['accessToken'];
+      final bool isAndroidReturn =
+          Platform.isAndroid || reqPlatform == 'android';
 
       request.response.statusCode = HttpStatus.ok;
       request.response.headers.contentType = ContentType.html;
@@ -90,9 +115,13 @@ Future<({String idToken, String? accessToken})?> signInWithGoogleDesktop() async
 <body>
   <div class="box">
     <h2>¡Sesión iniciada con Google!</h2>
-    <p>Ya puedes cerrar esta pestaña y volver a Dajov.</p>
+    <p>${isAndroidReturn ? 'Volviendo a la app de Dajov...' : 'Ya puedes cerrar esta pestaña y volver a Dajov.'}</p>
   </div>
-  <script>setTimeout(function(){ window.close(); }, 900);</script>
+  <script>
+    setTimeout(function(){
+      ${isAndroidReturn ? "window.location.href = 'dajov://auth-done';" : 'window.close();'}
+    }, 250);
+  </script>
 </body>
 </html>
 ''');
@@ -113,8 +142,8 @@ Future<({String idToken, String? accessToken})?> signInWithGoogleDesktop() async
 
   try {
     final Uri authUri = Uri.https(
-      authHost,
-      '/desktop-auth.html',
+      endpoint.host,
+      endpoint.path,
       <String, String>{
         'port': '${server.port}',
         'state': state,

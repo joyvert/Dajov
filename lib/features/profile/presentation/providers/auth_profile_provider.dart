@@ -6,6 +6,7 @@ import 'package:dajov/features/library/presentation/providers/albums_provider.da
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/data/datasources/firestore_library_sync_service.dart';
 import 'package:dajov/features/profile/data/datasources/google_desktop_oauth.dart';
+import 'package:dajov/features/profile/data/datasources/google_web_oauth.dart';
 import 'package:dajov/features/profile/data/datasources/offline_account_cache.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -96,7 +97,9 @@ class AuthProfileState {
 
 class AuthProfileNotifier extends Notifier<AuthProfileState> {
   StreamSubscription<User?>? _authSubscription;
+  Future<void>? _activeSyncFuture;
   bool _explicitSignOut = false;
+  bool _checkedPendingWebOAuth = false;
 
   @override
   AuthProfileState build() {
@@ -108,10 +111,18 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
 
     if (isReady) {
       _bindFirebaseAuth();
+      if (kIsWeb && !_checkedPendingWebOAuth) {
+        _checkedPendingWebOAuth = true;
+        final ({String idToken, String? accessToken})? pending =
+            consumePendingWebOAuthResult();
+        if (pending != null) {
+          Future<void>.microtask(() => _completeWebOAuthCredential(pending));
+        }
+      }
       final User? currentUser = FirebaseAuth.instance.currentUser;
       if (currentUser != null) {
         final DajovUserProfile mapped = _mapFirebaseUser(currentUser);
-        unawaited(_persistAndHydrateLocal(mapped));
+        unawaited(_restoreUserExtrasAndSync(mapped));
         return AuthProfileState(
           profile: mapped,
           isFirebaseConfigured: true,
@@ -171,6 +182,89 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
     await ref.read(playerUiProvider.notifier).loadLocalFavoritesForUser(uid);
   }
 
+  Future<DajovUserProfile> _mergeWithLocalExtras(
+    DajovUserProfile baseProfile,
+  ) async {
+    final ({String? displayName, String? photoUrl}) extras =
+        await ref.read(offlineAccountCacheProvider).loadUserProfileExtras(
+              baseProfile.uid,
+            );
+    final bool keepCurrentCustomPhoto = state.profile.uid == baseProfile.uid &&
+        (state.profile.photoUrl?.startsWith('data:image') ?? false);
+    final String? resolvedPhoto = keepCurrentCustomPhoto
+        ? state.profile.photoUrl
+        : (extras.photoUrl ?? baseProfile.photoUrl);
+    final String resolvedName = extras.displayName ?? baseProfile.displayName;
+    return baseProfile.copyWith(
+      displayName: resolvedName,
+      photoUrl: resolvedPhoto,
+    );
+  }
+
+  Future<void> _restoreUserExtrasAndSync(DajovUserProfile baseProfile) async {
+    final DajovUserProfile merged = await _mergeWithLocalExtras(baseProfile);
+    if (!ref.mounted) return;
+    if (merged != state.profile && !_explicitSignOut) {
+      state = state.copyWith(
+        profile: merged,
+        hasResolvedInitialAuth: true,
+        isAuthenticating: false,
+      );
+    }
+    await _persistAndHydrateLocal(merged);
+    if (!ref.mounted) return;
+    await syncLibraryNow();
+  }
+
+  Future<void> _completeWebOAuthCredential(
+    ({String idToken, String? accessToken}) tokens,
+  ) async {
+    state = state.copyWith(isAuthenticating: true, clearMessages: true);
+    try {
+      final OAuthCredential oauthCred = GoogleAuthProvider.credential(
+        idToken: tokens.idToken,
+        accessToken: tokens.accessToken,
+      );
+      final UserCredential credential =
+          await FirebaseAuth.instance.signInWithCredential(oauthCred);
+      final User? user = credential.user;
+      if (!ref.mounted) return;
+      if (user != null) {
+        await _finalizeGoogleUser(user);
+      } else {
+        state = state.copyWith(isAuthenticating: false);
+      }
+    } on FirebaseAuthException catch (e) {
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        isAuthenticating: false,
+        errorMessage: _friendlyAuthError(e),
+      );
+    } catch (_) {
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        isAuthenticating: false,
+        errorMessage: 'No se pudo completar el inicio de sesión con Google.',
+      );
+    }
+  }
+
+  Future<void> _finalizeGoogleUser(User user) async {
+    final DajovUserProfile base = _mapFirebaseUser(user);
+    final DajovUserProfile merged = await _mergeWithLocalExtras(base);
+    if (!ref.mounted) return;
+    _explicitSignOut = false;
+    state = state.copyWith(
+      profile: merged,
+      hasResolvedInitialAuth: true,
+      isAuthenticating: false,
+      statusMessage: 'Conectado con Google.',
+    );
+    await _persistAndHydrateLocal(merged);
+    if (!ref.mounted) return;
+    await syncLibraryNow();
+  }
+
   void _bindFirebaseAuth() {
     unawaited(_authSubscription?.cancel());
     _authSubscription = FirebaseAuth.instance.authStateChanges().listen(
@@ -194,15 +288,24 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
           return;
         }
         _explicitSignOut = false;
-        final DajovUserProfile mapped = _mapFirebaseUser(user);
+        final DajovUserProfile base = _mapFirebaseUser(user);
+        final bool sameUid = state.profile.uid == base.uid;
+        final DajovUserProfile initial = sameUid
+            ? base.copyWith(
+                displayName: state.profile.displayName,
+                photoUrl:
+                    (state.profile.photoUrl?.startsWith('data:image') ?? false)
+                        ? state.profile.photoUrl
+                        : base.photoUrl,
+              )
+            : base;
         state = state.copyWith(
-          profile: mapped,
+          profile: initial,
           hasResolvedInitialAuth: true,
           isAuthenticating: false,
           clearMessages: true,
         );
-        unawaited(_persistAndHydrateLocal(mapped));
-        unawaited(syncLibraryNow());
+        unawaited(_restoreUserExtrasAndSync(base));
       },
     );
   }
@@ -219,18 +322,38 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
     try {
       final UserCredential credential;
       if (kIsWeb) {
-        final GoogleAuthProvider provider = GoogleAuthProvider()
-          ..setCustomParameters(
-            const <String, String>{'prompt': 'select_account'},
-          );
-        try {
-          credential = await FirebaseAuth.instance.signInWithPopup(provider);
-        } on FirebaseAuthException catch (e) {
-          if (e.code == 'popup-blocked') {
-            await FirebaseAuth.instance.signInWithRedirect(provider);
+        if (shouldUseDirectGoogleOAuthWeb()) {
+          final ({String idToken, String? accessToken})? tokens =
+              await signInWithGoogleDirectWeb();
+          if (!ref.mounted) return;
+          if (tokens == null) {
+            state = state.copyWith(
+              isAuthenticating: false,
+              errorMessage:
+                  'Se cerró o no se completó el inicio de sesión con Google.',
+            );
             return;
           }
-          rethrow;
+          final OAuthCredential oauthCred = GoogleAuthProvider.credential(
+            idToken: tokens.idToken,
+            accessToken: tokens.accessToken,
+          );
+          credential =
+              await FirebaseAuth.instance.signInWithCredential(oauthCred);
+        } else {
+          final GoogleAuthProvider provider = GoogleAuthProvider()
+            ..setCustomParameters(
+              const <String, String>{'prompt': 'select_account'},
+            );
+          try {
+            credential = await FirebaseAuth.instance.signInWithPopup(provider);
+          } on FirebaseAuthException catch (e) {
+            if (e.code == 'popup-blocked') {
+              await FirebaseAuth.instance.signInWithRedirect(provider);
+              return;
+            }
+            rethrow;
+          }
         }
       } else if (defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.android) {
@@ -261,20 +384,7 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       final User? user = credential.user;
       if (!ref.mounted) return;
       if (user != null) {
-        final DajovUserProfile mapped = _mapFirebaseUser(user);
-        try {
-          await ref.read(firestoreLibrarySyncProvider).upsertProfile(mapped);
-        } catch (_) {
-          // Continuar aunque Firestore falle temporalmente.
-        }
-        if (!ref.mounted) return;
-        state = state.copyWith(
-          profile: mapped,
-          hasResolvedInitialAuth: true,
-          isAuthenticating: false,
-          statusMessage: 'Conectado con Google.',
-        );
-        await syncLibraryNow();
+        await _finalizeGoogleUser(user);
       } else {
         state = state.copyWith(isAuthenticating: false);
       }
@@ -283,6 +393,12 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
       state = state.copyWith(
         isAuthenticating: false,
         errorMessage: _friendlyAuthError(e),
+      );
+    } on StateError catch (e) {
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        isAuthenticating: false,
+        errorMessage: e.message,
       );
     } catch (_) {
       if (!ref.mounted) return;
@@ -483,49 +599,81 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
     }
 
     final DajovUserProfile updated = state.profile.copyWith(displayName: clean);
+    final OfflineAccountCache cache = ref.read(offlineAccountCacheProvider);
+    unawaited(cache.saveCachedProfile(updated));
     unawaited(
-      ref.read(offlineAccountCacheProvider).saveCachedProfile(updated),
+      cache.saveUserProfileExtras(updated.uid, displayName: clean),
     );
+    bool cloudSaved = true;
     if (state.isSignedInToCloud) {
       try {
         await FirebaseAuth.instance.currentUser?.updateDisplayName(clean);
-        await ref.read(firestoreLibrarySyncProvider).upsertProfile(updated);
+        await ref
+            .read(firestoreLibrarySyncProvider)
+            .saveCustomDisplayName(uid: updated.uid, displayName: clean);
       } catch (_) {
-        // Conservar actualización en memoria si la red está offline.
+        cloudSaved = false;
       }
     }
 
     if (!ref.mounted) return;
     state = state.copyWith(
       profile: updated,
-      statusMessage: 'Nombre actualizado a $clean.',
-      errorMessage: null,
+      statusMessage: cloudSaved ? 'Nombre actualizado a $clean.' : null,
+      errorMessage: cloudSaved
+          ? null
+          : 'Nombre guardado en este dispositivo, pero no se pudo subir a la nube.',
     );
   }
 
   Future<void> updateProfilePhoto(String? photoUrl) async {
-    final DajovUserProfile updated = (photoUrl == null || photoUrl.isEmpty)
-        ? state.profile.copyWith(clearPhoto: true)
-        : state.profile.copyWith(photoUrl: photoUrl);
+    final String? cleanPhoto =
+        (photoUrl == null || photoUrl.trim().isEmpty) ? null : photoUrl.trim();
+    final String? googleFallback =
+        FirebaseAuth.instance.currentUser?.photoURL?.trim();
+    final String? nextEffectivePhoto = cleanPhoto ??
+        ((googleFallback != null && googleFallback.isNotEmpty)
+            ? googleFallback
+            : null);
 
+    final DajovUserProfile updated = nextEffectivePhoto == null
+        ? state.profile.copyWith(clearPhoto: true)
+        : state.profile.copyWith(photoUrl: nextEffectivePhoto);
+
+    final OfflineAccountCache cache = ref.read(offlineAccountCacheProvider);
+    unawaited(cache.saveCachedProfile(updated));
     unawaited(
-      ref.read(offlineAccountCacheProvider).saveCachedProfile(updated),
+      cache.saveUserProfileExtras(
+        updated.uid,
+        photoUrl: cleanPhoto,
+        clearPhoto: cleanPhoto == null,
+      ),
     );
+
+    bool cloudSaved = true;
     if (state.isSignedInToCloud) {
       try {
-        await ref.read(firestoreLibrarySyncProvider).upsertProfile(updated);
+        await ref.read(firestoreLibrarySyncProvider).saveCustomPhoto(
+              uid: updated.uid,
+              photoUrl: cleanPhoto,
+              fallbackGooglePhotoUrl: googleFallback,
+            );
       } catch (_) {
-        // Conservar en caché local si está offline.
+        cloudSaved = false;
       }
     }
 
     if (!ref.mounted) return;
     state = state.copyWith(
       profile: updated,
-      statusMessage: photoUrl == null
-          ? 'Foto de perfil restaurada.'
-          : 'Foto de perfil actualizada.',
-      errorMessage: null,
+      statusMessage: !cloudSaved
+          ? null
+          : (cleanPhoto == null
+              ? 'Foto de perfil restaurada.'
+              : 'Foto de perfil guardada en tu cuenta.'),
+      errorMessage: cloudSaved
+          ? null
+          : 'Foto guardada en este dispositivo, pero no se pudo subir a la nube.',
     );
   }
 
@@ -533,31 +681,57 @@ class AuthProfileNotifier extends Notifier<AuthProfileState> {
     unawaited(updateDisplayName(displayName));
   }
 
-  Future<void> syncLibraryNow() async {
-    if (!state.isSignedInToCloud || state.isSyncingCloud) return;
+  Future<void> syncLibraryNow() {
+    if (!state.isSignedInToCloud) return Future<void>.value();
+    final Future<void>? existing = _activeSyncFuture;
+    if (existing != null) return existing;
+    final Future<void> run = _performSyncLibraryNow();
+    _activeSyncFuture = run;
+    return run.whenComplete(() {
+      if (identical(_activeSyncFuture, run)) {
+        _activeSyncFuture = null;
+      }
+    });
+  }
 
+  Future<void> _performSyncLibraryNow() async {
     state = state.copyWith(isSyncingCloud: true, clearMessages: true);
     try {
       final FirestoreLibrarySyncService syncService =
           ref.read(firestoreLibrarySyncProvider);
+      final OfflineAccountCache cache = ref.read(offlineAccountCacheProvider);
       final String uid = state.profile.uid;
+      final User? currentFirebaseUser = FirebaseAuth.instance.currentUser;
+      final DajovUserProfile googleIdentity = currentFirebaseUser != null
+          ? _mapFirebaseUser(currentFirebaseUser)
+          : state.profile;
 
-      // 0. Restaurar foto y nombre personalizados guardados en Firestore
+      // 0. Restaurar foto y nombre personalizados en Firestore sin sobrescribirlos
       final ({String? displayName, String? photoUrl}) remoteProfile =
-          await syncService.fetchProfileExtras(uid);
-      if (ref.mounted &&
-          (remoteProfile.photoUrl != null ||
-              remoteProfile.displayName != null)) {
+          await syncService.syncIdentityAndFetchExtras(googleIdentity);
+      final ({String? displayName, String? photoUrl}) localExtras =
+          await cache.loadUserProfileExtras(uid);
+
+      if (ref.mounted) {
+        final String? resolvedPhoto =
+            remoteProfile.photoUrl ?? localExtras.photoUrl ?? state.profile.photoUrl;
+        final String resolvedName = remoteProfile.displayName ??
+            localExtras.displayName ??
+            state.profile.displayName;
         final DajovUserProfile mergedProfile = state.profile.copyWith(
-          displayName: remoteProfile.displayName ?? state.profile.displayName,
-          photoUrl: remoteProfile.photoUrl ?? state.profile.photoUrl,
+          displayName: resolvedName,
+          photoUrl: resolvedPhoto,
         );
         if (mergedProfile != state.profile) {
           state = state.copyWith(profile: mergedProfile);
-          unawaited(
-            ref.read(offlineAccountCacheProvider).saveCachedProfile(
-                  mergedProfile,
-                ),
+        }
+        await cache.saveCachedProfile(mergedProfile);
+        if (remoteProfile.photoUrl != null ||
+            remoteProfile.displayName != null) {
+          await cache.saveUserProfileExtras(
+            uid,
+            displayName: remoteProfile.displayName,
+            photoUrl: remoteProfile.photoUrl,
           );
         }
       }
