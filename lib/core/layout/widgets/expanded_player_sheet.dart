@@ -14,13 +14,13 @@ import 'package:dajov/core/utils/duration_formatter.dart';
 import 'package:dajov/features/dedications/domain/entities/track_dedication.dart';
 import 'package:dajov/features/dedications/presentation/providers/dedications_provider.dart';
 import 'package:dajov/features/dedications/presentation/widgets/dedication_sheets.dart';
+import 'package:dajov/features/library/presentation/widgets/save_to_library_sheet.dart';
 import 'package:dajov/features/listen_together/presentation/providers/listen_together_provider.dart';
 import 'package:dajov/features/listen_together/presentation/widgets/floating_reactions_overlay.dart';
 import 'package:dajov/features/lyrics/presentation/widgets/synced_lyrics_view.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_engine_providers.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
-import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:dajov/features/share_cards/presentation/widgets/share_card_studio_sheet.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -817,16 +817,17 @@ class _ExpandedControlsPanel extends StatelessWidget {
               ),
             ),
             IconButton(
-              onPressed: () => unawaited(() async {
-                final bool allowed = await requireCloudSignIn(
+              tooltip: playerState.isCurrentFavorite
+                  ? 'Gestionar en favoritos y álbumes'
+                  : 'Guardar en favoritos y álbumes',
+              onPressed: () => unawaited(
+                showSaveToLibrarySheetWithContainer(
                   context,
-                  actionDescription:
-                      'Inicia sesión para guardar canciones en tus favoritas.',
-                );
-                if (allowed) {
-                  notifier.toggleFavorite(track.id);
-                }
-              }()),
+                  container: ProviderScope.containerOf(context, listen: false),
+                  track: track,
+                  autoAddFavoriteIfMissing: true,
+                ),
+              ),
               icon: Icon(
                 playerState.isCurrentFavorite
                     ? Icons.favorite_rounded

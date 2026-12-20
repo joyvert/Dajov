@@ -12,9 +12,9 @@ import 'package:dajov/features/dedications/domain/entities/track_dedication.dart
 import 'package:dajov/features/dedications/presentation/providers/dedications_provider.dart';
 import 'package:dajov/features/dedications/presentation/widgets/dedication_sheets.dart';
 import 'package:dajov/features/library/presentation/widgets/add_to_album_dialog.dart';
+import 'package:dajov/features/library/presentation/widgets/save_to_library_sheet.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
-import 'package:dajov/features/profile/presentation/screens/google_auth_gate_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,7 +34,6 @@ class DesktopPlayerBar extends ConsumerWidget {
         (Map<String, TrackDedication> map) => map[track.id],
       ),
     );
-    final PlayerUiNotifier notifier = ref.read(playerUiProvider.notifier);
 
     return DajovGlassContainer.dock(
       height: AppBreakpoints.desktopPlayerBarHeight,
@@ -47,16 +46,14 @@ class DesktopPlayerBar extends ConsumerWidget {
               track: track,
               dedication: dedication,
               isFavorite: isFavorite,
-              onToggleFavorite: () => unawaited(() async {
-                final bool allowed = await requireCloudSignIn(
+              onToggleFavorite: () => unawaited(
+                showSaveToLibrarySheet(
                   context,
-                  actionDescription:
-                      'Inicia sesión para guardar canciones en tus favoritas.',
-                );
-                if (allowed) {
-                  notifier.toggleFavorite(track.id);
-                }
-              }()),
+                  ref,
+                  track: track,
+                  autoAddFavoriteIfMissing: true,
+                ),
+              ),
               onOpenExpanded: () =>
                   ref.read(navigationProvider.notifier).setPlayerExpanded(true),
             ),
