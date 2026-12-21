@@ -359,8 +359,10 @@ class _RightUtilitySection extends ConsumerWidget {
       playerUiProvider.select((PlayerUiState s) => s.mode),
     );
     final bool hasVideo = ref.watch(
-      playerUiProvider
-          .select((PlayerUiState s) => s.currentTrack.hasOfficialVideo),
+      playerUiProvider.select((PlayerUiState s) => s.canUseVideo),
+    );
+    final bool isPlayingOffline = ref.watch(
+      playerUiProvider.select((PlayerUiState s) => s.isPlayingOffline),
     );
     final bool isSwitchingMode = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.isSwitchingMode),
@@ -395,9 +397,11 @@ class _RightUtilitySection extends ConsumerWidget {
           mainAxisAlignment: MainAxisAlignment.end,
           children: <Widget>[
             Tooltip(
-              message: hasVideo
-                  ? 'Alternar Audio / Video manteniendo el segundo'
-                  : 'Esta pista no dispone de videoclip oficial',
+              message: isPlayingOffline
+                  ? 'Solo audio disponible sin conexión'
+                  : (hasVideo
+                      ? 'Alternar Audio / Video manteniendo el segundo'
+                      : 'Esta pista no dispone de videoclip oficial'),
               child: InkWell(
                 onTap: (hasVideo && !isSwitchingMode)
                     ? () {

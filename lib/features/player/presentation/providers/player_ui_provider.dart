@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dajov/core/network/connectivity_probe.dart';
 import 'package:dajov/core/theme/ambient_palette_provider.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
 import 'package:dajov/features/listen_together/presentation/providers/listen_together_provider.dart';
@@ -41,6 +42,7 @@ class PlayerUiState {
     this.isBuffering = false,
     this.isSwitchingMode = false,
     this.hasActiveStream = false,
+    this.isPlayingOffline = false,
     this.videoQualityLabel,
     this.audioBitrateKbps,
     this.errorMessage,
@@ -62,11 +64,14 @@ class PlayerUiState {
   final bool isBuffering;
   final bool isSwitchingMode;
   final bool hasActiveStream;
+  final bool isPlayingOffline;
   final String? videoQualityLabel;
   final int? audioBitrateKbps;
   final String? errorMessage;
 
   bool get isCurrentFavorite => favoriteIds.contains(currentTrack.id);
+
+  bool get canUseVideo => currentTrack.hasOfficialVideo && !isPlayingOffline;
 
   bool get isBusy => isBuffering || isSwitchingMode;
 
@@ -102,6 +107,7 @@ class PlayerUiState {
     bool? isBuffering,
     bool? isSwitchingMode,
     bool? hasActiveStream,
+    bool? isPlayingOffline,
     String? videoQualityLabel,
     int? audioBitrateKbps,
     String? errorMessage,
@@ -125,6 +131,7 @@ class PlayerUiState {
       isBuffering: isBuffering ?? this.isBuffering,
       isSwitchingMode: isSwitchingMode ?? this.isSwitchingMode,
       hasActiveStream: hasActiveStream ?? this.hasActiveStream,
+      isPlayingOffline: isPlayingOffline ?? this.isPlayingOffline,
       videoQualityLabel: clearStreamMetadata
           ? null
           : (videoQualityLabel ?? this.videoQualityLabel),
@@ -155,6 +162,7 @@ class PlayerUiState {
         other.isBuffering == isBuffering &&
         other.isSwitchingMode == isSwitchingMode &&
         other.hasActiveStream == hasActiveStream &&
+        other.isPlayingOffline == isPlayingOffline &&
         other.videoQualityLabel == videoQualityLabel &&
         other.audioBitrateKbps == audioBitrateKbps &&
         other.errorMessage == errorMessage;
@@ -177,6 +185,7 @@ class PlayerUiState {
         isBuffering,
         isSwitchingMode,
         hasActiveStream,
+        isPlayingOffline,
         videoQualityLabel,
         audioBitrateKbps,
         errorMessage,
@@ -642,6 +651,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       isBuffering: ref.read(mediaEngineProvider) != null,
       isSwitchingMode: false,
       hasActiveStream: false,
+      isPlayingOffline: false,
       clearError: true,
       clearStreamMetadata: true,
     );
@@ -659,8 +669,10 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     _broadcastToListenRoomIfHost();
 
     // 1) Si existe descarga local offline en Android/Windows:
-    //    - En modo Audio se reproduce al instante sin usar internet.
-    //    - En modo Video también sirve como respaldo inmediato si no hay conexión.
+    //    - Si el dispositivo NO tiene internet, reproduce el audio local en modo
+    //      solo Audio y deshabilita la opción de Video.
+    //    - Si SÍ tiene internet y está en modo Audio, arranca al instante con el
+    //      archivo local y permite cambiar a Video HD online si lo desea.
     final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
     final String? localOfflinePath = (!kIsWeb && engine != null)
         ? await ref
@@ -669,9 +681,11 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         : null;
     if (!ref.mounted || generation != _loadGeneration) return;
 
-      if (localOfflinePath != null &&
-          engine != null &&
-          targetMode == PlaybackMode.audio) {
+    if (localOfflinePath != null && engine != null) {
+      final bool isOnline = await hasLiveInternetConnection();
+      if (!ref.mounted || generation != _loadGeneration) return;
+      final bool playLocalNow = !isOnline || targetMode == PlaybackMode.audio;
+      if (playLocalNow) {
         try {
           await engine.loadLocalAudioFile(
             filePath: localOfflinePath,
@@ -690,15 +704,19 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
             isPlaying: engine.isPlaying,
             isBuffering: false,
             hasActiveStream: true,
+            isPlayingOffline: !isOnline,
             audioBitrateKbps: 128,
             clearError: true,
           );
-          _prefetchNextInQueue();
+          if (isOnline) {
+            _prefetchNextInQueue();
+          }
           return;
         } catch (_) {
           // Si el archivo local fallara, continuar hacia streaming normal.
         }
       }
+    }
 
     DajovTrack playableTrack = track;
     if (!playableTrack.isStreamable &&
@@ -734,6 +752,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
             mode: PlaybackMode.audio,
             isBuffering: false,
             hasActiveStream: true,
+            isPlayingOffline: true,
             audioBitrateKbps: 128,
             clearError: true,
           );
@@ -863,6 +882,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
             mode: PlaybackMode.audio,
             isBuffering: false,
             hasActiveStream: true,
+            isPlayingOffline: true,
             audioBitrateKbps: 128,
             clearError: true,
           );
@@ -971,9 +991,20 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   Future<void> setPlaybackMode(PlaybackMode targetMode) async {
     if (state.isSwitchingMode) return;
     if (state.mode == targetMode) return;
-    if (targetMode == PlaybackMode.video &&
-        !state.currentTrack.hasOfficialVideo) {
+    if (targetMode == PlaybackMode.video && !state.canUseVideo) {
       return;
+    }
+
+    if (targetMode == PlaybackMode.video && !kIsWeb) {
+      final bool isOnline = await hasLiveInternetConnection();
+      if (!ref.mounted) return;
+      if (!isOnline) {
+        state = state.copyWith(
+          mode: PlaybackMode.audio,
+          isPlayingOffline: true,
+        );
+        return;
+      }
     }
 
     // En Web el IFrame persistente mantiene el stream activo: cambio instantáneo en 0 ms.
@@ -1005,8 +1036,6 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         engine.hasLoadedVideoFor(state.currentTrack.videoId)) {
       if (targetMode == PlaybackMode.video) {
         await engine.ensureVideoTrackActive();
-      } else {
-        await engine.disableVideoTrack();
       }
       if (!ref.mounted) return;
       state = state.copyWith(

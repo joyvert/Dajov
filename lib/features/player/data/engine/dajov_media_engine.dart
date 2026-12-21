@@ -119,9 +119,7 @@ class DajovMediaEngine with WidgetsBindingObserver {
         streams.audioUrl,
         headers: streams.httpHeaders,
       );
-      final bool shouldLoadVideo =
-          mode == PlaybackMode.video && streams.hasVideoStream;
-      final String? localVideoUrl = shouldLoadVideo
+      final String? localVideoUrl = streams.hasVideoStream
           ? await LocalStreamProxy.instance.registerUrl(
               streams.videoUrl!,
               headers: streams.httpHeaders,
@@ -135,10 +133,10 @@ class DajovMediaEngine with WidgetsBindingObserver {
       final VideoTrack initialVideoTrack =
           _isInBackground ? VideoTrack.no() : VideoTrack.auto();
 
-      // En modo Audio abre únicamente el stream de Audio HQ dedicado (sin descargar
-      // decenas de MB de video en segundo plano ni acoplar un segundo demuxer que
-      // pueda fallar en redes móviles lentas). En modo Video abre Video HD + Audio HQ.
-      if (shouldLoadVideo && localVideoUrl != null && localVideoUrl.isNotEmpty) {
+      // Precargar Video HD + Audio HQ juntos desde el inicio para que el cambio
+      // Audio <-> Video sea instantáneo (0 ms), manteniendo la imagen sincronizada
+      // con la música. Si el flujo de video fallara, cae limpio a Audio HQ.
+      if (localVideoUrl != null && localVideoUrl.isNotEmpty) {
         try {
           if (streams.isVideoMuxed) {
             await _player.open(
@@ -321,9 +319,9 @@ class DajovMediaEngine with WidgetsBindingObserver {
     if (hasLoadedVideoFor(streams.videoId)) {
       if (targetMode == PlaybackMode.video) {
         await ensureVideoTrackActive();
-      } else {
-        await disableVideoTrack();
       }
+      // En Audio mantenemos el decodificador de video activo en segundo plano
+      // (oculto tras la portada) para que volver a Video sea 0 ms sin pantalla negra.
       return;
     }
 

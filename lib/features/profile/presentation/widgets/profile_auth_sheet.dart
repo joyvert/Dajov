@@ -354,6 +354,12 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
     final PlaybackMode currentMode = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.mode),
     );
+    final bool canUseVideo = ref.watch(
+      playerUiProvider.select((PlayerUiState s) => s.canUseVideo),
+    );
+    final bool isPlayingOffline = ref.watch(
+      playerUiProvider.select((PlayerUiState s) => s.isPlayingOffline),
+    );
     final AppUpdateState updateState = ref.watch(appUpdateProvider);
     final OfflineDownloadsState offlineState =
         ref.watch(offlineDownloadsProvider);
@@ -596,12 +602,18 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                       ? Icons.videocam_rounded
                       : Icons.music_note_rounded,
                   title: 'Modo de reproducción',
-                  subtitle: currentMode == PlaybackMode.video
-                      ? 'Activo: Video HD • Toca para cambiar a Audio'
-                      : 'Activo: Audio HQ • Toca para cambiar a Video HD',
-                  onTap: () => unawaited(
-                    ref.read(playerUiProvider.notifier).togglePlaybackMode(),
-                  ),
+                  subtitle: isPlayingOffline
+                      ? 'Solo Audio HQ disponible sin conexión'
+                      : (currentMode == PlaybackMode.video
+                          ? 'Activo: Video HD • Toca para cambiar a Audio'
+                          : 'Activo: Audio HQ • Toca para cambiar a Video HD'),
+                  onTap: canUseVideo
+                      ? () => unawaited(
+                            ref
+                                .read(playerUiProvider.notifier)
+                                .togglePlaybackMode(),
+                          )
+                      : () {},
                 ),
                 const SizedBox(height: 8),
                 _AccountOptionTile(

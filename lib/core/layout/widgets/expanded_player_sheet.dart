@@ -79,7 +79,7 @@ class ExpandedPlayerSheet extends ConsumerWidget {
               videoController != null &&
               playerState.hasActiveStream &&
               playerState.mode == PlaybackMode.video &&
-              track.hasOfficialVideo)
+              playerState.canUseVideo)
             _NativeVideoBackdrop(controller: videoController),
           SafeArea(
             child: LayoutBuilder(
@@ -99,6 +99,8 @@ class ExpandedPlayerSheet extends ConsumerWidget {
                         child: _SheetTopBar(
                           track: track,
                           mode: playerState.mode,
+                          canUseVideo: playerState.canUseVideo,
+                          isPlayingOffline: playerState.isPlayingOffline,
                           isSwitchingMode: playerState.isSwitchingMode,
                           qualityLabel: playerState.videoQualityLabel,
                           onCollapse: onCollapse,
@@ -202,6 +204,8 @@ class _SheetTopBar extends StatelessWidget {
   const _SheetTopBar({
     required this.track,
     required this.mode,
+    required this.canUseVideo,
+    required this.isPlayingOffline,
     required this.isSwitchingMode,
     required this.qualityLabel,
     required this.onCollapse,
@@ -210,6 +214,8 @@ class _SheetTopBar extends StatelessWidget {
 
   final DajovTrack track;
   final PlaybackMode mode;
+  final bool canUseVideo;
+  final bool isPlayingOffline;
   final bool isSwitchingMode;
   final String? qualityLabel;
   final VoidCallback onCollapse;
@@ -239,7 +245,8 @@ class _SheetTopBar extends StatelessWidget {
             const Spacer(),
             _AudioVideoSwitchPill(
               mode: mode,
-              hasOfficialVideo: track.hasOfficialVideo,
+              hasOfficialVideo: canUseVideo,
+              isOfflineLocked: isPlayingOffline,
               isSwitching: isSwitchingMode,
               qualityLabel: qualityLabel,
               onToggle: onToggleMode,
@@ -272,6 +279,7 @@ class _AudioVideoSwitchPill extends StatelessWidget {
   const _AudioVideoSwitchPill({
     required this.mode,
     required this.hasOfficialVideo,
+    required this.isOfflineLocked,
     required this.isSwitching,
     required this.qualityLabel,
     required this.onToggle,
@@ -279,17 +287,20 @@ class _AudioVideoSwitchPill extends StatelessWidget {
 
   final PlaybackMode mode;
   final bool hasOfficialVideo;
+  final bool isOfflineLocked;
   final bool isSwitching;
   final String? qualityLabel;
   final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final String videoLabel = !hasOfficialVideo
-        ? 'Sin Video'
-        : (qualityLabel != null && mode == PlaybackMode.video
-            ? 'Video $qualityLabel'
-            : 'Video HD');
+    final String videoLabel = isOfflineLocked
+        ? 'Sin conexión'
+        : (!hasOfficialVideo
+            ? 'Sin Video'
+            : (qualityLabel != null && mode == PlaybackMode.video
+                ? 'Video $qualityLabel'
+                : 'Video HD'));
 
     return DajovGlassContainer.pill(
       padding: const EdgeInsets.all(4),
@@ -460,31 +471,34 @@ class _MobileSwipeableMediaStage extends StatefulWidget {
 }
 
 class _MobileSwipeableMediaStageState
-    extends State<_MobileSwipeableMediaStage> {
-  late PageController _pageController;
-  int _lastRequestedPage = 0;
+    extends State<_MobileSwipeableMediaStage>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _slideController;
 
-  int _targetPageFor(PlayerUiState state) {
-    if (!state.currentTrack.hasOfficialVideo) return 0;
-    return state.mode == PlaybackMode.video ? 1 : 0;
+  double _targetSlideFor(PlayerUiState state) {
+    if (!state.canUseVideo) return 0.0;
+    return state.mode == PlaybackMode.video ? 1.0 : 0.0;
   }
 
   @override
   void initState() {
     super.initState();
-    _lastRequestedPage = _targetPageFor(widget.playerState);
-    _pageController = PageController(initialPage: _lastRequestedPage);
+    _slideController = AnimationController(
+      vsync: this,
+      value: _targetSlideFor(widget.playerState),
+      duration: const Duration(milliseconds: 280),
+    );
   }
 
   @override
   void didUpdateWidget(covariant _MobileSwipeableMediaStage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final int nextTarget = _targetPageFor(widget.playerState);
-    if (nextTarget != _lastRequestedPage && _pageController.hasClients) {
-      _lastRequestedPage = nextTarget;
+    final double target = _targetSlideFor(widget.playerState);
+    if ((target - _slideController.value).abs() > 0.01 &&
+        !_slideController.isAnimating) {
       unawaited(
-        _pageController.animateToPage(
-          nextTarget,
+        _slideController.animateTo(
+          target,
           duration: const Duration(milliseconds: 280),
           curve: Curves.easeOutCubic,
         ),
@@ -494,15 +508,29 @@ class _MobileSwipeableMediaStageState
 
   @override
   void dispose() {
-    _pageController.dispose();
+    _slideController.dispose();
     super.dispose();
+  }
+
+  void _animateToMode(PlaybackMode targetMode) {
+    final double target = targetMode == PlaybackMode.video ? 1.0 : 0.0;
+    unawaited(
+      _slideController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+    if (widget.playerState.mode != targetMode) {
+      widget.onModeSwiped(targetMode);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final PlayerUiState playerState = widget.playerState;
     final DajovTrack track = playerState.currentTrack;
-    final bool hasVideo = track.hasOfficialVideo;
+    final bool hasVideo = playerState.canUseVideo;
     final Color accent = Color(track.accentColorValue);
     final bool isBufferingVisible = playerState.isSwitchingMode ||
         (playerState.isBuffering &&
@@ -531,46 +559,76 @@ class _MobileSwipeableMediaStageState
               videoW = videoW.clamp(220.0, maxW);
               videoH = videoH.clamp(124.0, maxH);
 
-              return PageView(
-                controller: _pageController,
-                physics: hasVideo
-                    ? const BouncingScrollPhysics()
-                    : const NeverScrollableScrollPhysics(),
-                onPageChanged: (int page) {
-                  _lastRequestedPage = page;
-                  final PlaybackMode swipedMode =
-                      page == 1 ? PlaybackMode.video : PlaybackMode.audio;
-                  if (widget.playerState.mode != swipedMode) {
-                    widget.onModeSwiped(swipedMode);
-                  }
-                },
-                children: <Widget>[
-                  Center(
-                    child: _ArtworkStageCard(
-                      track: track,
-                      size: squareSize,
-                      accent: accent,
-                      audioBitrateKbps: playerState.audioBitrateKbps,
-                      showLoading: isBufferingVisible &&
-                          playerState.mode == PlaybackMode.audio,
-                      loadingLabel: 'Cargando audio HD...',
-                    ),
+              // Ambos widgets (Portada y Video) permanecen montados en el Stack
+              // para mantener el Video sincronizado en segundo plano a 0 ms sin
+              // pantalla negra al deslizar entre música y video.
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: hasVideo
+                    ? (DragUpdateDetails details) {
+                        final double delta = -details.delta.dx / maxW;
+                        _slideController.value =
+                            (_slideController.value + delta).clamp(0.0, 1.0);
+                      }
+                    : null,
+                onHorizontalDragEnd: hasVideo
+                    ? (DragEndDetails details) {
+                        final double vx = details.primaryVelocity ?? 0.0;
+                        final PlaybackMode target;
+                        if (vx < -280) {
+                          target = PlaybackMode.video;
+                        } else if (vx > 280) {
+                          target = PlaybackMode.audio;
+                        } else {
+                          target = _slideController.value >= 0.5
+                              ? PlaybackMode.video
+                              : PlaybackMode.audio;
+                        }
+                        _animateToMode(target);
+                      }
+                    : null,
+                child: ClipRect(
+                  child: AnimatedBuilder(
+                    animation: _slideController,
+                    builder: (BuildContext context, Widget? _) {
+                      final double t = _slideController.value;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          if (hasVideo)
+                            FractionalTranslation(
+                              translation: Offset(1.0 - t, 0.0),
+                              child: Center(
+                                child: _VideoStageCard(
+                                  playerState: playerState,
+                                  videoController: widget.videoController,
+                                  width: videoW,
+                                  height: videoH,
+                                  accent: accent,
+                                  showLoading: isBufferingVisible &&
+                                      playerState.mode == PlaybackMode.video,
+                                ),
+                              ),
+                            ),
+                          FractionalTranslation(
+                            translation: Offset(-t, 0.0),
+                            child: Center(
+                              child: _ArtworkStageCard(
+                                track: track,
+                                size: squareSize,
+                                accent: accent,
+                                audioBitrateKbps: playerState.audioBitrateKbps,
+                                showLoading: isBufferingVisible &&
+                                    playerState.mode == PlaybackMode.audio,
+                                loadingLabel: 'Cargando audio HD...',
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
-                  if (hasVideo)
-                    _KeepAliveStagePage(
-                      child: Center(
-                        child: _VideoStageCard(
-                          playerState: playerState,
-                          videoController: widget.videoController,
-                          width: videoW,
-                          height: videoH,
-                          accent: accent,
-                          showLoading: isBufferingVisible &&
-                              playerState.mode == PlaybackMode.video,
-                        ),
-                      ),
-                    ),
-                ],
+                ),
               );
             },
           ),
@@ -583,56 +641,19 @@ class _MobileSwipeableMediaStageState
               _StageDot(
                 active: playerState.mode == PlaybackMode.audio,
                 label: 'Portada',
-                onTap: () {
-                  unawaited(
-                    _pageController.animateToPage(
-                      0,
-                      duration: const Duration(milliseconds: 260),
-                      curve: Curves.easeOutCubic,
-                    ),
-                  );
-                },
+                onTap: () => _animateToMode(PlaybackMode.audio),
               ),
               const SizedBox(width: 14),
               _StageDot(
                 active: playerState.mode == PlaybackMode.video,
                 label: 'Video',
-                onTap: () {
-                  unawaited(
-                    _pageController.animateToPage(
-                      1,
-                      duration: const Duration(milliseconds: 260),
-                      curve: Curves.easeOutCubic,
-                    ),
-                  );
-                },
+                onTap: () => _animateToMode(PlaybackMode.video),
               ),
             ],
           ),
         ],
       ],
     );
-  }
-}
-
-class _KeepAliveStagePage extends StatefulWidget {
-  const _KeepAliveStagePage({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_KeepAliveStagePage> createState() => _KeepAliveStagePageState();
-}
-
-class _KeepAliveStagePageState extends State<_KeepAliveStagePage>
-    with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return widget.child;
   }
 }
 
@@ -994,7 +1015,7 @@ class _MediaViewportStage extends StatelessWidget {
   Widget build(BuildContext context) {
     final DajovTrack track = playerState.currentTrack;
     final bool showVideoStage =
-        playerState.mode == PlaybackMode.video && track.hasOfficialVideo;
+        playerState.mode == PlaybackMode.video && playerState.canUseVideo;
     final Color accent = Color(track.accentColorValue);
 
     return LayoutBuilder(
