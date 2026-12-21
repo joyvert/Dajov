@@ -15,6 +15,7 @@ import 'package:dajov/features/library/presentation/widgets/add_to_album_dialog.
 import 'package:dajov/features/library/presentation/widgets/save_to_library_sheet.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -502,11 +503,20 @@ class _RightUtilitySection extends ConsumerWidget {
               ),
             ),
             if (showVolumeSlider)
-              SizedBox(
-                width: 84,
-                child: Slider(
-                  value: isMuted ? 0.0 : volume,
-                  onChanged: notifier.setVolume,
+              Tooltip(
+                message: 'Volumen: ${(volume * 100).round()}%',
+                child: SizedBox(
+                  width: 96,
+                  child: Slider(
+                    min: 0.0,
+                    max: kIsWeb ? 1.0 : 1.25,
+                    activeColor: volume > 1.0
+                        ? DajovColors.cyanBright
+                        : DajovColors.cyan,
+                    value: (isMuted ? 0.0 : volume)
+                        .clamp(0.0, kIsWeb ? 1.0 : 1.25),
+                    onChanged: notifier.setVolume,
+                  ),
                 ),
               ),
             if (showLyricsButton)

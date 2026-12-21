@@ -20,6 +20,7 @@ import 'package:dajov/features/search/presentation/providers/search_providers.da
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 export 'package:dajov/features/player/domain/entities/playback_enums.dart';
 
@@ -43,6 +44,7 @@ class PlayerUiState {
     this.isSwitchingMode = false,
     this.hasActiveStream = false,
     this.isPlayingOffline = false,
+    this.isLoudnessBoostEnabled = true,
     this.videoQualityLabel,
     this.audioBitrateKbps,
     this.errorMessage,
@@ -65,6 +67,7 @@ class PlayerUiState {
   final bool isSwitchingMode;
   final bool hasActiveStream;
   final bool isPlayingOffline;
+  final bool isLoudnessBoostEnabled;
   final String? videoQualityLabel;
   final int? audioBitrateKbps;
   final String? errorMessage;
@@ -108,6 +111,7 @@ class PlayerUiState {
     bool? isSwitchingMode,
     bool? hasActiveStream,
     bool? isPlayingOffline,
+    bool? isLoudnessBoostEnabled,
     String? videoQualityLabel,
     int? audioBitrateKbps,
     String? errorMessage,
@@ -132,6 +136,8 @@ class PlayerUiState {
       isSwitchingMode: isSwitchingMode ?? this.isSwitchingMode,
       hasActiveStream: hasActiveStream ?? this.hasActiveStream,
       isPlayingOffline: isPlayingOffline ?? this.isPlayingOffline,
+      isLoudnessBoostEnabled:
+          isLoudnessBoostEnabled ?? this.isLoudnessBoostEnabled,
       videoQualityLabel: clearStreamMetadata
           ? null
           : (videoQualityLabel ?? this.videoQualityLabel),
@@ -163,6 +169,7 @@ class PlayerUiState {
         other.isSwitchingMode == isSwitchingMode &&
         other.hasActiveStream == hasActiveStream &&
         other.isPlayingOffline == isPlayingOffline &&
+        other.isLoudnessBoostEnabled == isLoudnessBoostEnabled &&
         other.videoQualityLabel == videoQualityLabel &&
         other.audioBitrateKbps == audioBitrateKbps &&
         other.errorMessage == errorMessage;
@@ -186,6 +193,7 @@ class PlayerUiState {
         isSwitchingMode,
         hasActiveStream,
         isPlayingOffline,
+        isLoudnessBoostEnabled,
         videoQualityLabel,
         audioBitrateKbps,
         errorMessage,
@@ -219,6 +227,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
     _bindEngine(engine, audioHandler);
     _bindWebYouTubePoller();
+    unawaited(_loadAudioPreferences());
 
     ref.onDispose(() {
       _webPollTimer?.cancel();
@@ -239,12 +248,35 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       position: Duration.zero,
       duration: initialTrack.duration,
       bufferedPosition: Duration.zero,
-      volume: 0.85,
+      volume: 1.0,
       isMuted: false,
       isShuffleEnabled: false,
       repeatMode: PlaybackRepeatMode.all,
       favoriteIds: const <String>{},
     );
+  }
+
+  static const String _loudnessBoostPrefKey = 'dajov_audio_loudness_boost_v1';
+  static const String _volumePrefKey = 'dajov_audio_volume_v1';
+
+  Future<void> _loadAudioPreferences() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final bool boost = prefs.getBool(_loudnessBoostPrefKey) ?? true;
+      final double savedVol =
+          (prefs.getDouble(_volumePrefKey) ?? 1.0).clamp(0.0, kIsWeb ? 1.0 : 1.25);
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        isLoudnessBoostEnabled: boost,
+        volume: savedVol,
+        isMuted: savedVol == 0.0,
+      );
+      final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+      if (engine != null) {
+        unawaited(engine.setVolume(savedVol));
+        unawaited(engine.setAudioLoudnessBoost(boost));
+      }
+    } catch (_) {}
   }
 
   Future<void> loadLocalFavoritesForUser(String uid) async {
@@ -302,7 +334,8 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
     if (engine == null) return;
 
-    unawaited(engine.setVolume(0.85));
+    unawaited(engine.setVolume(state.volume));
+    unawaited(engine.setAudioLoudnessBoost(state.isLoudnessBoostEnabled));
 
     _engineSubscriptions.add(
       engine.playingStream.listen((bool playing) {
@@ -1256,7 +1289,8 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   }
 
   void setVolume(double value) {
-    final double clamped = value.clamp(0.0, 1.0);
+    const double maxVol = kIsWeb ? 1.0 : 1.25;
+    final double clamped = value.clamp(0.0, maxVol);
     state = state.copyWith(
       volume: clamped,
       isMuted: clamped == 0.0,
@@ -1268,6 +1302,31 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     if (engine != null) {
       unawaited(engine.setVolume(clamped));
     }
+    unawaited(
+      SharedPreferences.getInstance()
+          .then((SharedPreferences p) => p.setDouble(_volumePrefKey, clamped))
+          .catchError((Object _) => false),
+    );
+  }
+
+  Future<void> setLoudnessBoost(bool enabled) async {
+    final double targetVolume =
+        enabled ? (state.volume < 1.05 && !kIsWeb ? 1.12 : state.volume) : 1.0;
+    state = state.copyWith(
+      isLoudnessBoostEnabled: enabled,
+      volume: kIsWeb ? state.volume.clamp(0.0, 1.0) : targetVolume,
+      isMuted: false,
+    );
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine != null) {
+      await engine.setAudioLoudnessBoost(enabled);
+      await engine.setVolume(state.volume);
+    }
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_loudnessBoostPrefKey, enabled);
+      await prefs.setDouble(_volumePrefKey, state.volume);
+    } catch (_) {}
   }
 
   void toggleMute() {

@@ -360,6 +360,12 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
     final bool isPlayingOffline = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.isPlayingOffline),
     );
+    final bool isLoudnessBoost = ref.watch(
+      playerUiProvider.select((PlayerUiState s) => s.isLoudnessBoostEnabled),
+    );
+    final double currentVolume = ref.watch(
+      playerUiProvider.select((PlayerUiState s) => s.volume),
+    );
     final AppUpdateState updateState = ref.watch(appUpdateProvider);
     final OfflineDownloadsState offlineState =
         ref.watch(offlineDownloadsProvider);
@@ -615,6 +621,23 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                           )
                       : () {},
                 ),
+                if (!kIsWeb) ...<Widget>[
+                  const SizedBox(height: 8),
+                  _AccountOptionTile(
+                    icon: isLoudnessBoost
+                        ? Icons.graphic_eq_rounded
+                        : Icons.volume_up_rounded,
+                    title: 'Refuerzo de volumen (estilo Spotify)',
+                    subtitle: isLoudnessBoost
+                        ? 'Activo (${(currentVolume * 100).round()}% + nivelador) • Toca para normal'
+                        : 'Normal (${(currentVolume * 100).round()}%) • Toca para potenciar sonido',
+                    onTap: () => unawaited(
+                      ref
+                          .read(playerUiProvider.notifier)
+                          .setLoudnessBoost(!isLoudnessBoost),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 _AccountOptionTile(
                   icon: Icons.group_rounded,

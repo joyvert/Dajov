@@ -20,6 +20,30 @@ class DajovMediaEngine with WidgetsBindingObserver {
     if (_isMobileNative) {
       WidgetsBinding.instance.addObserver(this);
     }
+    unawaited(_applyInitialAudioTuning());
+  }
+
+  static const String _loudnessFilter =
+      'lavfi=[dynaudnorm=f=150:g=15:p=0.92:m=6.0]';
+
+  Future<void> _applyInitialAudioTuning() async {
+    if (kIsWeb || _player.platform is! NativePlayer) return;
+    try {
+      final dynamic native = _player.platform;
+      // Permite ganancia por encima del 100 % (hasta 150 %, estilo VLC).
+      await native.setProperty('volume-max', '150');
+      await native.setProperty('af', _loudnessFilter);
+    } catch (_) {
+      // Ignorar si la plataforma no soporta propiedades personalizadas.
+    }
+  }
+
+  Future<void> setAudioLoudnessBoost(bool enabled) async {
+    if (_isDisposed || kIsWeb || _player.platform is! NativePlayer) return;
+    try {
+      final dynamic native = _player.platform;
+      await native.setProperty('af', enabled ? _loudnessFilter : '');
+    } catch (_) {}
   }
 
   final Player _player;
@@ -50,7 +74,7 @@ class DajovMediaEngine with WidgetsBindingObserver {
   Duration get position => _player.state.position;
   Duration get duration => _player.state.duration;
   Duration get buffered => _player.state.buffer;
-  double get normalizedVolume => (_player.state.volume / 100.0).clamp(0.0, 1.0);
+  double get normalizedVolume => (_player.state.volume / 100.0).clamp(0.0, 1.25);
 
   Stream<bool> get playingStream => _player.stream.playing;
   Stream<Duration> get positionStream => _player.stream.position;
@@ -357,9 +381,9 @@ class DajovMediaEngine with WidgetsBindingObserver {
     await _player.seek(safe);
   }
 
-  Future<void> setVolume(double normalized0to1) async {
+  Future<void> setVolume(double normalized0to125) async {
     if (_isDisposed) return;
-    final double clamped = normalized0to1.clamp(0.0, 1.0);
+    final double clamped = normalized0to125.clamp(0.0, 1.25);
     await _player.setVolume(clamped * 100.0);
   }
 
