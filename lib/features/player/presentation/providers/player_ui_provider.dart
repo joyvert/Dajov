@@ -666,10 +666,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     _playbackWatchdogTimer?.cancel();
     _isLoadingTrack = !kIsWeb;
     final List<DajovTrack> nextQueue = _resolveNextQueue(track, queue);
-    final PlaybackMode targetMode = preferredMode ??
-        (!track.hasOfficialVideo && state.mode == PlaybackMode.video
-            ? PlaybackMode.audio
-            : state.mode);
+    final PlaybackMode targetMode = preferredMode ?? PlaybackMode.audio;
 
     _activeStreams = null;
 
