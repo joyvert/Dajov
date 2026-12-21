@@ -90,6 +90,11 @@ class DajovMediaEngine with WidgetsBindingObserver {
     await _player.setVideoTrack(VideoTrack.auto());
   }
 
+  Future<void> disableVideoTrack() async {
+    if (_isDisposed || !_loadedHasVideo) return;
+    await _player.setVideoTrack(VideoTrack.no());
+  }
+
   Future<void> loadStreams({
     required ResolvedMediaStreams streams,
     required PlaybackMode mode,
@@ -114,7 +119,9 @@ class DajovMediaEngine with WidgetsBindingObserver {
         streams.audioUrl,
         headers: streams.httpHeaders,
       );
-      final String? localVideoUrl = streams.hasVideoStream
+      final bool shouldLoadVideo =
+          mode == PlaybackMode.video && streams.hasVideoStream;
+      final String? localVideoUrl = shouldLoadVideo
           ? await LocalStreamProxy.instance.registerUrl(
               streams.videoUrl!,
               headers: streams.httpHeaders,
@@ -128,9 +135,10 @@ class DajovMediaEngine with WidgetsBindingObserver {
       final VideoTrack initialVideoTrack =
           _isInBackground ? VideoTrack.no() : VideoTrack.auto();
 
-      // Precargar Video HD + Audio HQ juntos desde el inicio para que el cambio
-      // Audio <-> Video sea instantáneo (0 ms) sin recargar ni quedarse pegado.
-      if (localVideoUrl != null && localVideoUrl.isNotEmpty) {
+      // En modo Audio abre únicamente el stream de Audio HQ dedicado (sin descargar
+      // decenas de MB de video en segundo plano ni acoplar un segundo demuxer que
+      // pueda fallar en redes móviles lentas). En modo Video abre Video HD + Audio HQ.
+      if (shouldLoadVideo && localVideoUrl != null && localVideoUrl.isNotEmpty) {
         try {
           if (streams.isVideoMuxed) {
             await _player.open(
@@ -313,6 +321,8 @@ class DajovMediaEngine with WidgetsBindingObserver {
     if (hasLoadedVideoFor(streams.videoId)) {
       if (targetMode == PlaybackMode.video) {
         await ensureVideoTrackActive();
+      } else {
+        await disableVideoTrack();
       }
       return;
     }

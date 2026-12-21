@@ -188,6 +188,8 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   final List<StreamSubscription<dynamic>> _engineSubscriptions =
       <StreamSubscription<dynamic>>[];
   int _loadGeneration = 0;
+  int _recoveryAttemptsForGeneration = 0;
+  bool _isRecoveringFromEngineError = false;
   bool _isLoadingTrack = false;
   ResolvedMediaStreams? _activeStreams;
   final Set<String> _prefetchedTrackIds = <String>{};
@@ -349,13 +351,110 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     _engineSubscriptions.add(
       engine.errorStream.listen((String error) {
         if (!ref.mounted || error.trim().isEmpty) return;
+        if (_isLoadingTrack ||
+            state.isSwitchingMode ||
+            _isRecoveringFromEngineError) {
+          return;
+        }
+        if (_recoveryAttemptsForGeneration < 2 && state.hasActiveStream) {
+          unawaited(
+            _recoverFromEngineError(
+              engine: engine,
+              rawError: error,
+              generation: _loadGeneration,
+            ),
+          );
+          return;
+        }
         state = state.copyWith(
+          isPlaying: false,
           isBuffering: false,
           isSwitchingMode: false,
           errorMessage: 'Error del motor multimedia: $error',
         );
       }),
     );
+  }
+
+  Future<void> _recoverFromEngineError({
+    required DajovMediaEngine engine,
+    required String rawError,
+    required int generation,
+  }) async {
+    if (!ref.mounted ||
+        generation != _loadGeneration ||
+        _isRecoveringFromEngineError) {
+      return;
+    }
+
+    _isRecoveringFromEngineError = true;
+    final int attempt = ++_recoveryAttemptsForGeneration;
+    final DajovTrack track = state.currentTrack;
+    final Duration resumePosition =
+        engine.position > Duration.zero ? engine.position : state.position;
+    final bool shouldResumePlay = state.isPlaying;
+    // Si falló el decodificador en modo Video o en el primer intento, asegurar
+    // reproducción continua usando stream de Audio HQ fresco o cliente alterno.
+    final PlaybackMode recoveryMode =
+        attempt >= 2 ? PlaybackMode.audio : state.mode;
+
+    state = state.copyWith(
+      isBuffering: true,
+      clearError: true,
+    );
+
+    try {
+      final ResolvedMediaStreams refreshed = await _resolveTrackStreams(
+        track,
+        forceRefresh: true,
+        preferAlternateClient: attempt >= 2,
+      );
+      if (!ref.mounted || generation != _loadGeneration) return;
+
+      final PlaybackMode effectiveMode =
+          (recoveryMode == PlaybackMode.video && !refreshed.hasVideoStream)
+              ? PlaybackMode.audio
+              : recoveryMode;
+
+      await engine.loadStreams(
+        streams: refreshed,
+        mode: effectiveMode,
+        startPosition: resumePosition,
+        autoPlay: shouldResumePlay,
+      );
+      if (!ref.mounted || generation != _loadGeneration) return;
+
+      _activeStreams = refreshed;
+      state = state.copyWith(
+        mode: effectiveMode,
+        position: resumePosition,
+        isPlaying: shouldResumePlay,
+        isBuffering: false,
+        hasActiveStream: true,
+        videoQualityLabel: refreshed.videoQualityLabel,
+        audioBitrateKbps: refreshed.audioBitrateKbps,
+        clearError: true,
+      );
+    } catch (_) {
+      if (!ref.mounted || generation != _loadGeneration) return;
+      if (_recoveryAttemptsForGeneration < 2) {
+        _isRecoveringFromEngineError = false;
+        await _recoverFromEngineError(
+          engine: engine,
+          rawError: rawError,
+          generation: generation,
+        );
+        return;
+      }
+      state = state.copyWith(
+        isPlaying: false,
+        isBuffering: false,
+        isSwitchingMode: false,
+        errorMessage: 'Error del motor multimedia: $rawError',
+      );
+    } finally {
+      _isRecoveringFromEngineError = false;
+    }
   }
 
   void _bindWebYouTubePoller() {
@@ -520,6 +619,8 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     PlaybackMode? preferredMode,
   }) async {
     final int generation = ++_loadGeneration;
+    _recoveryAttemptsForGeneration = 0;
+    _isRecoveringFromEngineError = false;
     _playbackWatchdogTimer?.cancel();
     _isLoadingTrack = !kIsWeb;
     final List<DajovTrack> nextQueue = _resolveNextQueue(track, queue);
@@ -904,6 +1005,8 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         engine.hasLoadedVideoFor(state.currentTrack.videoId)) {
       if (targetMode == PlaybackMode.video) {
         await engine.ensureVideoTrackActive();
+      } else {
+        await engine.disableVideoTrack();
       }
       if (!ref.mounted) return;
       state = state.copyWith(
@@ -1296,6 +1399,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   Future<ResolvedMediaStreams> _resolveTrackStreams(
     DajovTrack track, {
     bool forceRefresh = false,
+    bool preferAlternateClient = false,
   }) async {
     if (track.directAudioUrl != null && track.directAudioUrl!.isNotEmpty) {
       return ResolvedMediaStreams(
@@ -1323,6 +1427,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       videoId,
       preferredSource: sourceMode,
       forceRefresh: forceRefresh,
+      preferAlternateClient: preferAlternateClient,
     );
   }
 }

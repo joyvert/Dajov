@@ -343,14 +343,18 @@ class MediaSourceRepositoryImpl implements MediaSourceRepository {
     String videoId, {
     SearchSourceMode preferredSource = SearchSourceMode.youtubeExplode,
     bool forceRefresh = false,
+    bool preferAlternateClient = false,
   }) async {
-    if (!forceRefresh) {
+    if (!forceRefresh && !preferAlternateClient) {
       final ResolvedMediaStreams? cached = getCachedStreams(videoId);
       if (cached != null) return cached;
     }
 
-    final ResolvedMediaStreams resolved =
-        await _fetchStreamsWithFallback(videoId, preferredSource);
+    final ResolvedMediaStreams resolved = await _fetchStreamsWithFallback(
+      videoId,
+      preferredSource,
+      preferAlternateClient: preferAlternateClient,
+    );
 
     if (_streamCache.length >= _maxCachedManifests) {
       _streamCache.remove(_streamCache.keys.first);
@@ -361,8 +365,9 @@ class MediaSourceRepositoryImpl implements MediaSourceRepository {
 
   Future<ResolvedMediaStreams> _fetchStreamsWithFallback(
     String videoId,
-    SearchSourceMode preferredSource,
-  ) async {
+    SearchSourceMode preferredSource, {
+    bool preferAlternateClient = false,
+  }) async {
     if (preferredSource == SearchSourceMode.pipedApi) {
       try {
         return await _piped.resolveStreams(videoId);
@@ -372,7 +377,10 @@ class MediaSourceRepositoryImpl implements MediaSourceRepository {
         } catch (_) {
           if (!kIsWeb) {
             try {
-              return await _ytMusic.resolveStreams(videoId);
+              return await _ytMusic.resolveStreams(
+                videoId,
+                preferAlternateClient: preferAlternateClient,
+              );
             } catch (_) {
               return _youtube.resolveStreams(videoId);
             }
@@ -383,13 +391,23 @@ class MediaSourceRepositoryImpl implements MediaSourceRepository {
     }
 
     // En nativo (.exe / .apk), priorizar CDN directo firmado para la IP del usuario
-    // (YtMusicInnerTube ANDROID/IOS) para evitar cuellos de botella de proxies
-    // públicos de Invidious que a veces dejan congelado el video en buffering.
+    // (YtMusicInnerTube IOS_PRODUCER / VISIONOS) sin corte 403 ni proxies lentos.
     if (!kIsWeb) {
       try {
-        return await _ytMusic.resolveStreams(videoId);
+        return await _ytMusic.resolveStreams(
+          videoId,
+          preferAlternateClient: preferAlternateClient,
+        );
       } catch (_) {
-        // Continuar con YoutubeExplode / Invidious / Piped.
+        // Continuar con Invidious / Piped / YoutubeExplode.
+      }
+
+      if (preferAlternateClient) {
+        try {
+          return await _invidious.resolveStreams(videoId);
+        } catch (_) {
+          // Continuar con Piped / YoutubeExplode.
+        }
       }
 
       try {

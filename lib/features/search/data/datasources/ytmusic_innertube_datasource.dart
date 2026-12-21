@@ -18,40 +18,55 @@ class YtMusicInnerTubeDatasource {
       'https://music.youtube.com/youtubei/v1/music/get_search_suggestions';
   static const String _playerUrl =
       'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
+  static const String _swJsDataUrl = 'https://www.youtube.com/sw.js_data';
 
   // Parámetros InnerTube WEB_REMIX oficiales para filtrar por categoría en YT Music.
   static const String _paramsSongs = 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV';
   static const String _paramsVideos = 'EgWKAQIQAWoMEAMQBBAJEAoQBRAV';
 
+  String? _cachedVisitorData;
+  DateTime? _visitorDataExpiresAt;
+
   static const List<_InnerTubeNativeClientSpec> _streamClients =
       <_InnerTubeNativeClientSpec>[
+    // IOS_PRODUCER entrega flujos MP4/AAC (mp4a.40.2) y H.264 (avc1) completos
+    // sin corte 403 a los 256 KB ni requisito de GVS PO Token.
     _InnerTubeNativeClientSpec(
-      clientIdHeader: '3',
-      clientVersion: '20.10.38',
+      clientIdHeader: '92',
+      clientVersion: '0.147.945',
       userAgent:
-          'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
+          'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+      requiresVisitorData: false,
       clientContext: <String, Object?>{
-        'clientName': 'ANDROID',
-        'clientVersion': '20.10.38',
-        'androidSdkVersion': 34,
-        'osName': 'Android',
-        'osVersion': '14',
+        'clientName': 'IOS_PRODUCER',
+        'clientVersion': '0.147.945',
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'userAgent':
+            'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
         'hl': 'es',
         'gl': 'US',
       },
     ),
+    // VISIONOS 1.02 con visitorData sirve como respaldo de alta tasa de bits
+    // (Opus 160 kbps / AAC + Video HD) sin descifrado JS ni corte 403.
     _InnerTubeNativeClientSpec(
-      clientIdHeader: '5',
-      clientVersion: '20.10.4',
+      clientIdHeader: '101',
+      clientVersion: '1.02',
       userAgent:
-          'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+      requiresVisitorData: true,
       clientContext: <String, Object?>{
-        'clientName': 'IOS',
-        'clientVersion': '20.10.4',
+        'clientName': 'VISIONOS',
+        'clientVersion': '1.02',
         'deviceMake': 'Apple',
-        'deviceModel': 'iPhone16,2',
-        'osName': 'iPhone',
-        'osVersion': '18.3.2.22D82',
+        'deviceModel': 'RealityDevice17,1',
+        'userAgent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+        'osName': 'visionOS',
+        'osVersion': '26.5.23O471',
         'hl': 'es',
         'gl': 'US',
       },
@@ -62,11 +77,48 @@ class YtMusicInnerTubeDatasource {
     return const <String, Object?>{
       'client': <String, Object?>{
         'clientName': 'WEB_REMIX',
-        'clientVersion': '1.20241201.01.00',
+        'clientVersion': '1.20260707.12.00',
         'hl': 'es',
         'gl': 'US',
       },
     };
+  }
+
+  Future<String?> _ensureVisitorData({bool forceRefresh = false}) async {
+    final DateTime now = DateTime.now();
+    if (!forceRefresh &&
+        _cachedVisitorData != null &&
+        _visitorDataExpiresAt != null &&
+        now.isBefore(_visitorDataExpiresAt!)) {
+      return _cachedVisitorData;
+    }
+
+    try {
+      final Response<String> response = await _dio.get<String>(
+        _swJsDataUrl,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: const <String, String>{
+            'User-Agent':
+                'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+            'Accept': '*/*',
+          },
+          receiveTimeout: const Duration(seconds: 6),
+        ),
+      );
+      final String body = response.data ?? '';
+      final RegExpMatch? match =
+          RegExp(r'"(Cg[a-zA-Z0-9_%-]+)"').firstMatch(body);
+      if (match != null) {
+        final String token = match.group(1)!;
+        _cachedVisitorData = token;
+        _visitorDataExpiresAt = now.add(const Duration(minutes: 45));
+        return token;
+      }
+    } catch (_) {
+      // Continuar sin visitorData si no pudo obtenerse.
+    }
+    return _cachedVisitorData;
   }
 
   Future<List<DajovTrack>> search(
@@ -378,18 +430,36 @@ class YtMusicInnerTubeDatasource {
   }
 
   /// Resuelve flujos directos firmados para la IP del dispositivo nativo
-  /// (Windows .exe / Android .apk / iOS) mediante InnerTube ANDROID e IOS.
-  Future<ResolvedMediaStreams> resolveStreams(String videoId) async {
+  /// (Windows .exe / Android .apk / iOS) mediante clientes sin bloqueo GVS PO Token.
+  Future<ResolvedMediaStreams> resolveStreams(
+    String videoId, {
+    bool preferAlternateClient = false,
+  }) async {
     Object? lastError;
 
-    for (final _InnerTubeNativeClientSpec spec in _streamClients) {
+    final List<_InnerTubeNativeClientSpec> orderedSpecs = preferAlternateClient
+        ? _streamClients.reversed.toList(growable: false)
+        : _streamClients;
+
+    for (final _InnerTubeNativeClientSpec spec in orderedSpecs) {
       try {
+        String? visitorData;
+        if (spec.requiresVisitorData) {
+          visitorData = await _ensureVisitorData();
+        }
+
+        final Map<String, Object?> clientPayload = <String, Object?>{
+          ...spec.clientContext,
+          if (visitorData != null && visitorData.isNotEmpty)
+            'visitorData': visitorData,
+        };
+
         final Response<dynamic> response = await _dio.post<dynamic>(
           _playerUrl,
           data: <String, Object?>{
             'videoId': videoId,
             'context': <String, Object?>{
-              'client': spec.clientContext,
+              'client': clientPayload,
             },
             'contentCheckOk': true,
             'racyCheckOk': true,
@@ -400,6 +470,8 @@ class YtMusicInnerTubeDatasource {
               'User-Agent': spec.userAgent,
               'X-YouTube-Client-Name': spec.clientIdHeader,
               'X-YouTube-Client-Version': spec.clientVersion,
+              if (visitorData != null && visitorData.isNotEmpty)
+                'X-Goog-Visitor-Id': visitorData,
             },
             receiveTimeout: const Duration(seconds: 9),
           ),
@@ -413,6 +485,10 @@ class YtMusicInnerTubeDatasource {
         if (playability is Map<String, dynamic>) {
           final String? status = playability['status'] as String?;
           if (status != 'OK') {
+            if (spec.requiresVisitorData) {
+              _cachedVisitorData = null;
+              _visitorDataExpiresAt = null;
+            }
             lastError = playability['reason'] ?? status;
             continue;
           }
@@ -582,10 +658,12 @@ class _InnerTubeNativeClientSpec {
     required this.clientVersion,
     required this.userAgent,
     required this.clientContext,
+    this.requiresVisitorData = false,
   });
 
   final String clientIdHeader;
   final String clientVersion;
   final String userAgent;
   final Map<String, Object?> clientContext;
+  final bool requiresVisitorData;
 }

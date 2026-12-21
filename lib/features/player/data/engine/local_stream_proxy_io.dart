@@ -23,14 +23,16 @@ class LocalStreamProxy {
   static final LocalStreamProxy instance = LocalStreamProxy._();
 
   static const int _initialChunkSize = 256 * 1024;
-  static const int _chunkSize = 1024 * 1024;
+  static const int _chunkSize = 512 * 1024;
   static const int _maxRegisteredEntries = 60;
   static const Duration _chunkTimeout = Duration(seconds: 12);
 
   HttpServer? _server;
   Future<void>? _startingFuture;
   final HttpClient _httpClient = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 10);
+    ..connectionTimeout = const Duration(seconds: 10)
+    ..idleTimeout = const Duration(seconds: 15)
+    ..userAgent = null;
 
   final Map<String, _ProxiedSource> _sources = <String, _ProxiedSource>{};
   int _counter = 0;
@@ -137,6 +139,19 @@ class LocalStreamProxy {
         return;
       }
 
+      final bool upstreamHonoredRange =
+          firstRes.statusCode == HttpStatus.partialContent;
+
+      // Si libmpv pidió un desplazamiento intermedio (bytes=offset-) pero un
+      // servidor externo ignoró Range y devolvió 200 OK desde el byte 0, no se
+      // debe disfrazar como 206 Partial Content porque corrompería el frame AAC/Opus.
+      if (firstStart > 0 && !upstreamHonoredRange) {
+        await firstRes.drain<void>();
+        request.response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        await request.response.close();
+        return;
+      }
+
       final int? totalLength = _extractTotalLength(firstRes);
       final String? contentType = firstRes.headers.value(HttpHeaders.contentTypeHeader);
 
@@ -151,19 +166,26 @@ class LocalStreamProxy {
         effectiveEnd = firstChunkEnd;
       }
 
-      final int responseLength =
-          totalLength != null ? (effectiveEnd - firstStart + 1) : -1;
+      final int responseLength = (upstreamHonoredRange && totalLength != null)
+          ? (effectiveEnd - firstStart + 1)
+          : (!upstreamHonoredRange && firstRes.contentLength > 0
+              ? firstRes.contentLength
+              : -1);
 
-      request.response.statusCode =
-          isRangeRequest ? HttpStatus.partialContent : HttpStatus.ok;
-      request.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+      request.response.statusCode = (isRangeRequest && upstreamHonoredRange)
+          ? HttpStatus.partialContent
+          : HttpStatus.ok;
+      request.response.headers.set(
+        HttpHeaders.acceptRangesHeader,
+        upstreamHonoredRange ? 'bytes' : 'none',
+      );
       if (contentType != null && contentType.isNotEmpty) {
         request.response.headers.set(HttpHeaders.contentTypeHeader, contentType);
       }
       if (responseLength >= 0) {
         request.response.headers.contentLength = responseLength;
       }
-      if (isRangeRequest && totalLength != null) {
+      if (isRangeRequest && upstreamHonoredRange && totalLength != null) {
         request.response.headers.set(
           HttpHeaders.contentRangeHeader,
           'bytes $firstStart-$effectiveEnd/$totalLength',
@@ -201,8 +223,18 @@ class LocalStreamProxy {
       );
       cursor += firstPipe.bytesWritten;
 
-      // Continuar transmitiendo en bloques de 1 MB hasta completar el rango solicitado,
-      // con timeout por bloque y reintento único en cortes transitorios.
+      // Si el servidor origen devolvió 200 OK (flujo completo sin Range), ya
+      // entregó todo el archivo en firstPipe: no pedir rangos adicionales.
+      if (!upstreamHonoredRange) {
+        if (!clientClosed) {
+          await request.response.flush();
+        }
+        await request.response.close();
+        return;
+      }
+
+      // Continuar transmitiendo en bloques de 512 KB hasta completar el rango solicitado,
+      // con timeout por bloque y reintentos con backoff ante microcortes de red móvil.
       while (!clientClosed &&
           (totalLength == null || cursor <= effectiveEnd)) {
         final int nextEnd = totalLength != null
@@ -224,8 +256,9 @@ class LocalStreamProxy {
           break;
         }
 
-        if (nextRes.statusCode != HttpStatus.ok &&
-            nextRes.statusCode != HttpStatus.partialContent) {
+        // En bloques con cursor > 0 exigir 206 Partial Content para jamás inyectar
+        // cabeceras desde el byte 0 en mitad de la pista de audio.
+        if (nextRes.statusCode != HttpStatus.partialContent) {
           await nextRes.drain<void>();
           break;
         }
@@ -281,16 +314,43 @@ class LocalStreamProxy {
     }
   }
 
+  static bool _isRetryableStatus(int statusCode) {
+    return statusCode == HttpStatus.tooManyRequests ||
+        statusCode == HttpStatus.requestTimeout ||
+        statusCode == HttpStatus.internalServerError ||
+        statusCode == HttpStatus.badGateway ||
+        statusCode == HttpStatus.serviceUnavailable ||
+        statusCode == HttpStatus.gatewayTimeout;
+  }
+
   Future<HttpClientResponse> _fetchChunkWithRetry(
     _ProxiedSource source, {
     required int start,
     required int end,
   }) async {
-    try {
-      return await _fetchChunk(source, start: start, end: end);
-    } catch (_) {
-      return _fetchChunk(source, start: start, end: end);
+    const List<Duration> retryDelays = <Duration>[
+      Duration(milliseconds: 220),
+      Duration(milliseconds: 600),
+    ];
+
+    for (int attempt = 0; attempt <= retryDelays.length; attempt++) {
+      try {
+        final HttpClientResponse res =
+            await _fetchChunk(source, start: start, end: end);
+        if (_isRetryableStatus(res.statusCode) &&
+            attempt < retryDelays.length) {
+          await res.drain<void>();
+          await Future<void>.delayed(retryDelays[attempt]);
+          continue;
+        }
+        return res;
+      } catch (_) {
+        if (attempt >= retryDelays.length) rethrow;
+        await Future<void>.delayed(retryDelays[attempt]);
+      }
     }
+
+    return _fetchChunk(source, start: start, end: end);
   }
 
   Future<HttpClientResponse> _fetchChunk(

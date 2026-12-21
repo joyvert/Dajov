@@ -17,6 +17,7 @@ abstract interface class MediaSourceRepository {
     String videoId, {
     SearchSourceMode preferredSource = SearchSourceMode.youtubeExplode,
     bool forceRefresh = false,
+    bool preferAlternateClient = false,
   });
 
   /// Resuelve el `videoId` reproducible de una pista de catálogo (por ejemplo,
