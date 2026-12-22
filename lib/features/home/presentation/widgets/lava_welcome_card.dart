@@ -86,7 +86,12 @@ class _LavaWelcomeCardState extends State<LavaWelcomeCard>
                 animation: _controller,
                 builder: (BuildContext context, Widget? _) {
                   return CustomPaint(
-                    painter: _LavaLampPainter(progress: _controller.value),
+                    painter: _LavaLampPainter(
+                      progress: _controller.value,
+                      primary: DajovColors.cyan,
+                      bright: DajovColors.cyanBright,
+                      deep: DajovColors.cyanDeep,
+                    ),
                     isComplex: true,
                     willChange: true,
                   );
@@ -273,8 +278,10 @@ class _LavaBlobSpec {
     required this.speedX,
     required this.speedY,
     required this.phase,
-    required this.color,
-    required this.highlightColor,
+    required this.hueShift,
+    required this.useDeepBase,
+    required this.brightMix,
+    required this.whiteHighlightMix,
   });
 
   final double baseX;
@@ -285,14 +292,24 @@ class _LavaBlobSpec {
   final double speedX;
   final double speedY;
   final double phase;
-  final Color color;
-  final Color highlightColor;
+  final double hueShift;
+  final bool useDeepBase;
+  final double brightMix;
+  final double whiteHighlightMix;
 }
 
 class _LavaLampPainter extends CustomPainter {
-  const _LavaLampPainter({required this.progress});
+  const _LavaLampPainter({
+    required this.progress,
+    required this.primary,
+    required this.bright,
+    required this.deep,
+  });
 
   final double progress;
+  final Color primary;
+  final Color bright;
+  final Color deep;
 
   static const List<_LavaBlobSpec> _blobs = <_LavaBlobSpec>[
     _LavaBlobSpec(
@@ -304,8 +321,10 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 1,
       speedY: 1,
       phase: 0.0,
-      color: Color(0xFFFF5E00),
-      highlightColor: Color(0xFFFFB380),
+      hueShift: 0.0,
+      useDeepBase: false,
+      brightMix: 0.0,
+      whiteHighlightMix: 0.18,
     ),
     _LavaBlobSpec(
       baseX: 0.78,
@@ -316,8 +335,10 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 1,
       speedY: 2,
       phase: 1.4,
-      color: Color(0xFFFF3D00),
-      highlightColor: Color(0xFFFF9166),
+      hueShift: -12.0,
+      useDeepBase: false,
+      brightMix: 0.0,
+      whiteHighlightMix: 0.10,
     ),
     _LavaBlobSpec(
       baseX: 0.52,
@@ -328,8 +349,10 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 2,
       speedY: 1,
       phase: 2.6,
-      color: Color(0xFFFF8800),
-      highlightColor: Color(0xFFFFD08A),
+      hueShift: 18.0,
+      useDeepBase: false,
+      brightMix: 0.22,
+      whiteHighlightMix: 0.28,
     ),
     _LavaBlobSpec(
       baseX: 0.88,
@@ -340,8 +363,10 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 1,
       speedY: 1,
       phase: 3.9,
-      color: Color(0xFFD93800),
-      highlightColor: Color(0xFFFF8A5B),
+      hueShift: -8.0,
+      useDeepBase: true,
+      brightMix: 0.0,
+      whiteHighlightMix: 0.12,
     ),
     _LavaBlobSpec(
       baseX: 0.36,
@@ -352,8 +377,10 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 2,
       speedY: 2,
       phase: 5.1,
-      color: Color(0xFFFF6F00),
-      highlightColor: Color(0xFFFFC285),
+      hueShift: 10.0,
+      useDeepBase: false,
+      brightMix: 0.35,
+      whiteHighlightMix: 0.32,
     ),
     _LavaBlobSpec(
       baseX: 0.64,
@@ -364,22 +391,31 @@ class _LavaLampPainter extends CustomPainter {
       speedX: 1,
       speedY: 2,
       phase: 0.7,
-      color: Color(0xFFFF4D00),
-      highlightColor: Color(0xFFFFA366),
+      hueShift: -16.0,
+      useDeepBase: true,
+      brightMix: 0.15,
+      whiteHighlightMix: 0.16,
     ),
   ];
+
+  static Color _shiftHue(Color color, double degrees) {
+    final HSLColor hsl = HSLColor.fromColor(color);
+    final double nextHue = (hsl.hue + degrees) % 360.0;
+    return hsl.withHue(nextHue < 0 ? nextHue + 360.0 : nextHue).toColor();
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final Rect bounds = Offset.zero & size;
+    final Color bgMid = Color.lerp(const Color(0xFF030304), deep, 0.24)!;
     final Paint bgPaint = Paint()
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[
-          Color(0xFF030304),
-          Color(0xFF120804),
-          Color(0xFF060506),
+          const Color(0xFF030304),
+          bgMid,
+          const Color(0xFF060506),
         ],
       ).createShader(bounds);
     canvas.drawRect(bounds, bgPaint);
@@ -388,6 +424,20 @@ class _LavaLampPainter extends CustomPainter {
     final double shortSide = math.min(size.width, size.height);
 
     for (final _LavaBlobSpec blob in _blobs) {
+      final Color shiftedPrimary = _shiftHue(
+        blob.useDeepBase ? deep : primary,
+        blob.hueShift,
+      );
+      final Color shiftedBright = _shiftHue(bright, blob.hueShift);
+      final Color blobColor = blob.brightMix > 0
+          ? Color.lerp(shiftedPrimary, shiftedBright, blob.brightMix)!
+          : shiftedPrimary;
+      final Color highlightColor = Color.lerp(
+        shiftedBright,
+        const Color(0xFFFFFFFF),
+        blob.whiteHighlightMix,
+      )!;
+
       final double cx = size.width *
           (blob.baseX + math.sin(theta * blob.speedX + blob.phase) * blob.ampX);
       final double cy = size.height *
@@ -402,9 +452,9 @@ class _LavaLampPainter extends CustomPainter {
       final Paint glowPaint = Paint()
         ..shader = RadialGradient(
           colors: <Color>[
-            blob.color.withValues(alpha: 0.52),
-            blob.color.withValues(alpha: 0.18),
-            blob.color.withValues(alpha: 0.0),
+            blobColor.withValues(alpha: 0.52),
+            blobColor.withValues(alpha: 0.18),
+            blobColor.withValues(alpha: 0.0),
           ],
           stops: const <double>[0.0, 0.55, 1.0],
         ).createShader(
@@ -424,9 +474,9 @@ class _LavaLampPainter extends CustomPainter {
           center: const Alignment(-0.32, -0.35),
           radius: 0.95,
           colors: <Color>[
-            blob.highlightColor.withValues(alpha: 0.72),
-            blob.color.withValues(alpha: 0.56),
-            blob.color.withValues(alpha: 0.08),
+            highlightColor.withValues(alpha: 0.72),
+            blobColor.withValues(alpha: 0.56),
+            blobColor.withValues(alpha: 0.08),
           ],
           stops: const <double>[0.0, 0.58, 1.0],
         ).createShader(
@@ -479,6 +529,9 @@ class _LavaLampPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _LavaLampPainter oldDelegate) {
-    return oldDelegate.progress != progress;
+    return oldDelegate.progress != progress ||
+        oldDelegate.primary != primary ||
+        oldDelegate.bright != bright ||
+        oldDelegate.deep != deep;
   }
 }
