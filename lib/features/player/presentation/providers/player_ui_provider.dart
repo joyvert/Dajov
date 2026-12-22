@@ -47,6 +47,7 @@ class PlayerUiState {
     this.isBuffering = false,
     this.isSwitchingMode = false,
     this.hasActiveStream = false,
+    this.hasVideoFrame = false,
     this.isPlayingOffline = false,
     this.crossfadeSeconds = 2,
     this.eqConfig = const DajovAudioEqConfig(),
@@ -71,6 +72,7 @@ class PlayerUiState {
   final bool isBuffering;
   final bool isSwitchingMode;
   final bool hasActiveStream;
+  final bool hasVideoFrame;
   final bool isPlayingOffline;
   final int crossfadeSeconds;
   final DajovAudioEqConfig eqConfig;
@@ -116,6 +118,7 @@ class PlayerUiState {
     bool? isBuffering,
     bool? isSwitchingMode,
     bool? hasActiveStream,
+    bool? hasVideoFrame,
     bool? isPlayingOffline,
     int? crossfadeSeconds,
     DajovAudioEqConfig? eqConfig,
@@ -142,6 +145,7 @@ class PlayerUiState {
       isBuffering: isBuffering ?? this.isBuffering,
       isSwitchingMode: isSwitchingMode ?? this.isSwitchingMode,
       hasActiveStream: hasActiveStream ?? this.hasActiveStream,
+      hasVideoFrame: hasVideoFrame ?? this.hasVideoFrame,
       isPlayingOffline: isPlayingOffline ?? this.isPlayingOffline,
       crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
       eqConfig: eqConfig ?? this.eqConfig,
@@ -175,6 +179,7 @@ class PlayerUiState {
         other.isBuffering == isBuffering &&
         other.isSwitchingMode == isSwitchingMode &&
         other.hasActiveStream == hasActiveStream &&
+        other.hasVideoFrame == hasVideoFrame &&
         other.isPlayingOffline == isPlayingOffline &&
         other.crossfadeSeconds == crossfadeSeconds &&
         other.eqConfig == eqConfig &&
@@ -200,6 +205,7 @@ class PlayerUiState {
         isBuffering,
         isSwitchingMode,
         hasActiveStream,
+        hasVideoFrame,
         isPlayingOffline,
         crossfadeSeconds,
         eqConfig,
@@ -215,12 +221,16 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       <StreamSubscription<dynamic>>[];
   int _loadGeneration = 0;
   int _recoveryAttemptsForGeneration = 0;
+  int _videoRecoveryAttemptsForGeneration = 0;
   bool _isRecoveringFromEngineError = false;
   bool _isLoadingTrack = false;
   ResolvedMediaStreams? _activeStreams;
   final Set<String> _prefetchedTrackIds = <String>{};
   Timer? _webPollTimer;
   Timer? _playbackWatchdogTimer;
+  Timer? _videoSwitchWatchdogTimer;
+  Timer? _bufferingStallTimer;
+  Duration? _bufferingStallSnapshotPos;
   Timer? _crossfadeTimer;
   int _crossfadeTriggeredGeneration = -1;
   Duration? _pendingFadeInDuration;
@@ -250,6 +260,10 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       _webPollTimer = null;
       _playbackWatchdogTimer?.cancel();
       _playbackWatchdogTimer = null;
+      _videoSwitchWatchdogTimer?.cancel();
+      _videoSwitchWatchdogTimer = null;
+      _bufferingStallTimer?.cancel();
+      _bufferingStallTimer = null;
       _crossfadeTimer?.cancel();
       _crossfadeTimer = null;
       for (final StreamSubscription<dynamic> sub in _engineSubscriptions) {
@@ -571,6 +585,13 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
             position == Duration.zero) {
           state = state.copyWith(position: position);
         }
+        if (_bufferingStallSnapshotPos != null &&
+            (position - _bufferingStallSnapshotPos!).abs().inMilliseconds >=
+                300) {
+          _bufferingStallTimer?.cancel();
+          _bufferingStallTimer = null;
+          _bufferingStallSnapshotPos = null;
+        }
         _maybeTriggerCrossfade(position, state.effectiveDuration);
       }),
     );
@@ -598,6 +619,31 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         if (!ref.mounted) return;
         if (state.isBuffering != buffering) {
           state = state.copyWith(isBuffering: buffering);
+        }
+        if (buffering &&
+            state.isPlaying &&
+            state.hasActiveStream &&
+            !state.isPlayingOffline &&
+            !_isLoadingTrack &&
+            !state.isSwitchingMode) {
+          _armBufferingStallWatchdog(_loadGeneration);
+        } else if (!buffering) {
+          _bufferingStallTimer?.cancel();
+          _bufferingStallTimer = null;
+          _bufferingStallSnapshotPos = null;
+        }
+      }),
+    );
+
+    _engineSubscriptions.add(
+      engine.hasVideoFrameStream.listen((bool hasFrame) {
+        if (!ref.mounted) return;
+        if (state.hasVideoFrame != hasFrame) {
+          state = state.copyWith(hasVideoFrame: hasFrame);
+        }
+        if (hasFrame && !state.isBuffering) {
+          _videoSwitchWatchdogTimer?.cancel();
+          _videoSwitchWatchdogTimer = null;
         }
       }),
     );
@@ -694,12 +740,17 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         mode: effectiveMode,
         position: resumePosition,
         isPlaying: shouldResumePlay,
-        isBuffering: false,
+        isBuffering: engine.isBuffering,
         hasActiveStream: true,
+        hasVideoFrame: engine.hasRenderedVideoFrame,
         videoQualityLabel: refreshed.videoQualityLabel,
         audioBitrateKbps: refreshed.audioBitrateKbps,
         clearError: true,
       );
+      if (effectiveMode == PlaybackMode.video &&
+          (!engine.hasRenderedVideoFrame || engine.isBuffering)) {
+        _armVideoSwitchWatchdog(generation);
+      }
     } catch (_) {
       if (!ref.mounted || generation != _loadGeneration) return;
       if (_recoveryAttemptsForGeneration < 2) {
@@ -807,6 +858,180 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     );
   }
 
+  void _armBufferingStallWatchdog(int generation) {
+    if (_bufferingStallTimer != null) return;
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    _bufferingStallSnapshotPos =
+        engine != null ? engine.position : state.position;
+    _bufferingStallTimer = Timer(
+      const Duration(milliseconds: 5500),
+      () => unawaited(_checkMidTrackBufferingStall(generation)),
+    );
+  }
+
+  Future<void> _checkMidTrackBufferingStall(int generation) async {
+    _bufferingStallTimer = null;
+    final Duration? snapPos = _bufferingStallSnapshotPos;
+    _bufferingStallSnapshotPos = null;
+    if (!ref.mounted || generation != _loadGeneration) return;
+    if (!state.isPlaying ||
+        state.isPlayingOffline ||
+        _isLoadingTrack ||
+        state.isSwitchingMode ||
+        _isRecoveringFromEngineError) {
+      return;
+    }
+
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine == null) return;
+    final bool stillBuffering = engine.isBuffering || state.isBuffering;
+    final bool positionMoved = snapPos != null &&
+        (engine.position - snapPos).abs().inMilliseconds >= 300;
+    if (!stillBuffering || positionMoved) return;
+
+    if (_recoveryAttemptsForGeneration >= 2) return;
+    await _recoverFromEngineError(
+      engine: engine,
+      rawError: 'Tiempo de espera agotado al sincronizar el stream.',
+      generation: generation,
+    );
+  }
+
+  void _armVideoSwitchWatchdog(int generation) {
+    _videoSwitchWatchdogTimer?.cancel();
+    if (_useWebYouTube || state.isPlayingOffline) return;
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    final Duration snapPos = engine != null ? engine.position : state.position;
+    _videoSwitchWatchdogTimer = Timer(
+      const Duration(milliseconds: 3500),
+      () => unawaited(_checkVideoSwitchStall(generation, snapPos)),
+    );
+  }
+
+  Future<void> _checkVideoSwitchStall(
+    int generation,
+    Duration snapshotPosition,
+  ) async {
+    _videoSwitchWatchdogTimer = null;
+    if (!ref.mounted || generation != _loadGeneration) return;
+    if (state.mode != PlaybackMode.video ||
+        state.isPlayingOffline ||
+        _isLoadingTrack ||
+        state.isSwitchingMode ||
+        _isRecoveringFromEngineError) {
+      return;
+    }
+
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine == null) return;
+
+    final bool hasFrame = engine.hasRenderedVideoFrame;
+    final bool isStuckBuffering = engine.isBuffering &&
+        (engine.position - snapshotPosition).abs().inMilliseconds < 300;
+
+    if (hasFrame && !isStuckBuffering) {
+      if (!state.hasVideoFrame) {
+        state = state.copyWith(hasVideoFrame: true);
+      }
+      return;
+    }
+
+    final Duration resumePosition =
+        engine.position > Duration.zero ? engine.position : state.position;
+    final bool shouldResumePlay = state.isPlaying;
+    final DajovTrack track = state.currentTrack;
+
+    // Primer intento: recargar el flujo de Video HD fresco en el segundo exacto.
+    if (_videoRecoveryAttemptsForGeneration < 1) {
+      _videoRecoveryAttemptsForGeneration++;
+      state = state.copyWith(
+        isSwitchingMode: true,
+        hasVideoFrame: false,
+        clearError: true,
+      );
+      try {
+        final ResolvedMediaStreams refreshed = await _resolveTrackStreams(
+          track,
+          forceRefresh: true,
+        );
+        if (!ref.mounted || generation != _loadGeneration) return;
+        if (refreshed.hasVideoStream) {
+          await engine.switchModeSeamlessly(
+            streams: refreshed,
+            targetMode: PlaybackMode.video,
+            fallbackPosition: resumePosition,
+            fallbackPlaying: shouldResumePlay,
+            forceReload: true,
+          );
+          if (!ref.mounted || generation != _loadGeneration) return;
+          _activeStreams = refreshed;
+          state = state.copyWith(
+            mode: PlaybackMode.video,
+            position: resumePosition,
+            isSwitchingMode: false,
+            isBuffering: engine.isBuffering,
+            hasActiveStream: true,
+            hasVideoFrame: engine.hasRenderedVideoFrame,
+            videoQualityLabel: refreshed.videoQualityLabel,
+            audioBitrateKbps: refreshed.audioBitrateKbps,
+            clearError: true,
+          );
+          if (!engine.hasRenderedVideoFrame || engine.isBuffering) {
+            _armVideoSwitchWatchdog(generation);
+          }
+          return;
+        }
+      } catch (_) {
+        if (!ref.mounted || generation != _loadGeneration) return;
+      }
+    }
+
+    // Si tras recargar sigue sin pintar el video, volver limpiamente a Audio HQ
+    // en el mismo segundo para que la música jamás se quede congelada.
+    try {
+      final ResolvedMediaStreams refreshed = await _resolveTrackStreams(
+        track,
+        forceRefresh: true,
+        preferAlternateClient: true,
+      );
+      if (!ref.mounted || generation != _loadGeneration) return;
+      final ResolvedMediaStreams audioOnly = ResolvedMediaStreams(
+        videoId: refreshed.videoId,
+        audioUrl: refreshed.audioUrl,
+        videoUrl: null,
+        isVideoMuxed: false,
+        audioBitrateKbps: refreshed.audioBitrateKbps,
+        videoQualityLabel: refreshed.videoQualityLabel,
+        httpHeaders: refreshed.httpHeaders,
+        expiresAt: refreshed.expiresAt,
+      );
+      _activeStreams = refreshed;
+      await engine.loadStreams(
+        streams: audioOnly,
+        mode: PlaybackMode.audio,
+        startPosition: resumePosition,
+        autoPlay: shouldResumePlay,
+      );
+      if (!ref.mounted || generation != _loadGeneration) return;
+      state = state.copyWith(
+        mode: PlaybackMode.audio,
+        position: resumePosition,
+        isSwitchingMode: false,
+        isBuffering: false,
+        hasActiveStream: true,
+        hasVideoFrame: false,
+        audioBitrateKbps: refreshed.audioBitrateKbps,
+        clearError: true,
+      );
+    } catch (_) {
+      if (!ref.mounted || generation != _loadGeneration) return;
+      state = state.copyWith(
+        isSwitchingMode: false,
+        isBuffering: false,
+      );
+    }
+  }
+
   void _armPlaybackWatchdog(
     int generation, {
     required bool allowStreamRecovery,
@@ -897,8 +1122,14 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   }) async {
     final int generation = ++_loadGeneration;
     _recoveryAttemptsForGeneration = 0;
+    _videoRecoveryAttemptsForGeneration = 0;
     _isRecoveringFromEngineError = false;
     _playbackWatchdogTimer?.cancel();
+    _videoSwitchWatchdogTimer?.cancel();
+    _videoSwitchWatchdogTimer = null;
+    _bufferingStallTimer?.cancel();
+    _bufferingStallTimer = null;
+    _bufferingStallSnapshotPos = null;
     _crossfadeTimer?.cancel();
     _crossfadeTimer = null;
     _pendingFadeInDuration = fadeInDuration;
@@ -924,6 +1155,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       isBuffering: ref.read(mediaEngineProvider) != null,
       isSwitchingMode: false,
       hasActiveStream: false,
+      hasVideoFrame: false,
       isPlayingOffline: false,
       clearError: true,
       clearStreamMetadata: true,
@@ -1059,6 +1291,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       );
       state = state.copyWith(
         hasActiveStream: true,
+        hasVideoFrame: true,
         isBuffering: true,
         isPlaying: true,
         videoQualityLabel: '1080p HD',
@@ -1130,12 +1363,17 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         isPlaying: engine.isPlaying,
         isBuffering: engine.isBuffering,
         hasActiveStream: true,
+        hasVideoFrame: engine.hasRenderedVideoFrame,
         videoQualityLabel: streams.videoQualityLabel,
         audioBitrateKbps: streams.audioBitrateKbps,
         clearError: true,
       );
       _consumePendingFadeIn();
       _armPlaybackWatchdog(generation, allowStreamRecovery: true);
+      if (resolvedMode == PlaybackMode.video &&
+          (!engine.hasRenderedVideoFrame || engine.isBuffering)) {
+        _armVideoSwitchWatchdog(generation);
+      }
       _prefetchNextInQueue();
     } catch (error) {
       if (!ref.mounted || generation != _loadGeneration) return;
@@ -1314,17 +1552,26 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         engine.hasLoadedVideoFor(state.currentTrack.videoId)) {
       if (targetMode == PlaybackMode.video) {
         await engine.ensureVideoTrackActive();
+      } else {
+        _videoSwitchWatchdogTimer?.cancel();
+        _videoSwitchWatchdogTimer = null;
       }
       if (!ref.mounted) return;
+      final bool hasFrame = engine.hasRenderedVideoFrame;
       state = state.copyWith(
         mode: targetMode,
         isSwitchingMode: false,
+        hasVideoFrame: hasFrame,
         videoQualityLabel:
             _activeStreams?.videoQualityLabel ?? state.videoQualityLabel,
         audioBitrateKbps:
             _activeStreams?.audioBitrateKbps ?? state.audioBitrateKbps,
         clearError: true,
       );
+      if (targetMode == PlaybackMode.video &&
+          (!hasFrame || engine.isBuffering)) {
+        _armVideoSwitchWatchdog(_loadGeneration);
+      }
       _broadcastToListenRoomIfHost();
       return;
     }
@@ -1400,10 +1647,15 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         position: savedPosition,
         isSwitchingMode: false,
         hasActiveStream: true,
+        hasVideoFrame: engine.hasRenderedVideoFrame,
         videoQualityLabel: streams.videoQualityLabel,
         audioBitrateKbps: streams.audioBitrateKbps,
         clearError: true,
       );
+      if (targetMode == PlaybackMode.video &&
+          (!engine.hasRenderedVideoFrame || engine.isBuffering)) {
+        _armVideoSwitchWatchdog(generation);
+      }
       _broadcastToListenRoomIfHost();
     } catch (_) {
       if (!ref.mounted || generation != _loadGeneration) return;

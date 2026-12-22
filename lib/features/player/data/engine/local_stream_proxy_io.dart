@@ -32,6 +32,7 @@ class LocalStreamProxy {
   final HttpClient _httpClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 10)
     ..idleTimeout = const Duration(seconds: 15)
+    ..maxConnectionsPerHost = 12
     ..userAgent = null;
 
   final Map<String, _ProxiedSource> _sources = <String, _ProxiedSource>{};
@@ -173,6 +174,7 @@ class LocalStreamProxy {
               ? firstRes.contentLength
               : -1);
 
+      request.response.bufferOutput = false;
       request.response.statusCode = (isRangeRequest && upstreamHonoredRange)
           ? HttpStatus.partialContent
           : HttpStatus.ok;
@@ -206,11 +208,15 @@ class LocalStreamProxy {
         }),
       );
 
-      bool writeChunkSafe(List<int> chunk) {
+      Future<bool> writeChunkSafe(List<int> chunk) async {
         if (clientClosed) return false;
         try {
           request.response.add(chunk);
-          return true;
+          // Backpressure real hacia libmpv: evita que el video 720p sature
+          // la conexión móvil o acumule decenas de MB en RAM y detecta al
+          // instante si libmpv cerró el socket tras un seek o cambio de pista.
+          await request.response.flush();
+          return !clientClosed;
         } catch (_) {
           clientClosed = true;
           return false;
@@ -294,7 +300,7 @@ class LocalStreamProxy {
 
   Future<({int bytesWritten, bool completed})> _pipeResponse(
     HttpClientResponse response, {
-    required bool Function(List<int> chunk) onChunk,
+    required Future<bool> Function(List<int> chunk) onChunk,
   }) async {
     int written = 0;
     final StreamIterator<List<int>> iterator =
@@ -302,7 +308,7 @@ class LocalStreamProxy {
     try {
       while (await iterator.moveNext().timeout(_chunkTimeout)) {
         final List<int> chunk = iterator.current;
-        if (!onChunk(chunk)) {
+        if (!await onChunk(chunk)) {
           return (bytesWritten: written, completed: false);
         }
         written += chunk.length;

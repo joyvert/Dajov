@@ -546,7 +546,8 @@ class _MobileSwipeableMediaStageState
     final Color accent = Color(track.accentColorValue);
     final bool isBufferingVisible = playerState.isSwitchingMode ||
         (playerState.isBuffering &&
-            (!playerState.isPlaying ||
+            (playerState.mode == PlaybackMode.video ||
+                !playerState.isPlaying ||
                 playerState.position == Duration.zero ||
                 !playerState.hasActiveStream));
 
@@ -798,6 +799,15 @@ class _VideoStageCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool isVideoMode = playerState.mode == PlaybackMode.video;
+    final bool showNativeVideo = !kIsWeb &&
+        videoController != null &&
+        playerState.hasActiveStream &&
+        playerState.currentTrack.hasOfficialVideo;
+    final bool awaitingFirstFrame =
+        showNativeVideo && !playerState.hasVideoFrame;
+    final bool effectiveShowLoading =
+        isVideoMode && (showLoading || awaitingFirstFrame);
+
     return Container(
       width: width,
       height: height,
@@ -818,29 +828,28 @@ class _VideoStageCard extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            if (kIsWeb && playerState.hasActiveStream && isVideoMode)
-              const _WebVideoStageAnchor()
-            else if (!kIsWeb &&
-                videoController != null &&
-                playerState.hasActiveStream &&
-                playerState.currentTrack.hasOfficialVideo)
-              Video(
-                controller: videoController!,
-                controls: null,
-                fit: BoxFit.cover,
-                fill: DajovColors.canvas,
-                pauseUponEnteringBackgroundMode: false,
-              )
-            else
+            // Fondo de portada siempre presente hasta que exista un fotograma real
+            // del decodificador, evitando cajas negras vacías al cambiar a Video.
+            if (!showNativeVideo || awaitingFirstFrame)
               TrackArtwork(
                 track: playerState.currentTrack,
                 size: width,
                 borderRadius: 0,
                 showBorder: false,
               ),
-            if (showLoading)
+            if (kIsWeb && playerState.hasActiveStream && isVideoMode)
+              const _WebVideoStageAnchor()
+            else if (showNativeVideo)
+              Video(
+                controller: videoController!,
+                controls: null,
+                fit: BoxFit.cover,
+                fill: Colors.transparent,
+                pauseUponEnteringBackgroundMode: false,
+              ),
+            if (effectiveShowLoading)
               ColoredBox(
-                color: DajovColors.canvas.withValues(alpha: 0.55),
+                color: DajovColors.canvas.withValues(alpha: 0.58),
                 child: Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -855,7 +864,8 @@ class _VideoStageCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        playerState.isSwitchingMode
+                        playerState.isSwitchingMode ||
+                                playerState.position > Duration.zero
                             ? 'Sincronizando en ${DurationFormatter.format(playerState.position)}...'
                             : 'Cargando video HD...',
                         style: Theme.of(context)
@@ -1093,15 +1103,18 @@ class _MediaViewportStage extends StatelessWidget {
                       controller: videoController!,
                       controls: null,
                       fit: BoxFit.cover,
-                      fill: DajovColors.canvas,
+                      fill: Colors.transparent,
                       pauseUponEnteringBackgroundMode: false,
                     ),
 
                   // Capa 2: Portada del álbum que se estira y se desvanece suavemente al pasar a Video
                   IgnorePointer(
-                    ignoring: showVideoStage,
+                    ignoring: showVideoStage && playerState.hasVideoFrame,
                     child: AnimatedOpacity(
-                      opacity: showVideoStage ? 0.0 : 1.0,
+                      opacity: (showVideoStage &&
+                              (kIsWeb || playerState.hasVideoFrame))
+                          ? 0.0
+                          : 1.0,
                       duration: const Duration(milliseconds: 280),
                       curve: Curves.easeOutCubic,
                       child: Stack(
@@ -1153,8 +1166,12 @@ class _MediaViewportStage extends StatelessWidget {
 
                   // Capa 3: Indicador de carga cuando está sincronizando o esperando stream inicial
                   if (playerState.isSwitchingMode ||
+                      (showVideoStage &&
+                          !kIsWeb &&
+                          !playerState.hasVideoFrame) ||
                       (playerState.isBuffering &&
-                          (!playerState.isPlaying ||
+                          (showVideoStage ||
+                              !playerState.isPlaying ||
                               playerState.position == Duration.zero ||
                               !playerState.hasActiveStream)))
                     ColoredBox(
@@ -1173,7 +1190,9 @@ class _MediaViewportStage extends StatelessWidget {
                             ),
                             const SizedBox(height: 10),
                             Text(
-                              playerState.isSwitchingMode
+                              playerState.isSwitchingMode ||
+                                      (showVideoStage &&
+                                          playerState.position > Duration.zero)
                                   ? 'Sincronizando en ${DurationFormatter.format(playerState.position)}...'
                                   : (showVideoStage
                                       ? 'Cargando video HD...'

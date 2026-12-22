@@ -104,5 +104,81 @@ void main() {
         HttpStatus.requestedRangeNotSatisfiable,
       );
     });
+
+    test(
+        'serves concurrent video + audio streams and mid-stream seeks cleanly with backpressure',
+        () async {
+      final Uint8List videoPayload = Uint8List.fromList(
+        List<int>.generate(1500 * 1024, (int i) => (i * 7) & 0xFF),
+      );
+      final Uint8List audioPayload = Uint8List.fromList(
+        List<int>.generate(900 * 1024, (int i) => (i * 13) & 0xFF),
+      );
+
+      upstream = await HttpServer.bind(InternetAddress.loopbackIPv6, 0);
+      upstream.listen((HttpRequest req) async {
+        final Uint8List data =
+            req.uri.path.contains('video') ? videoPayload : audioPayload;
+        final String? range = req.headers.value(HttpHeaders.rangeHeader);
+        final RegExpMatch m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range!)!;
+        final int start = int.parse(m.group(1)!);
+        final int requestedEnd = int.parse(m.group(2)!);
+        final int end =
+            requestedEnd >= data.length ? data.length - 1 : requestedEnd;
+        final Uint8List slice = Uint8List.sublistView(data, start, end + 1);
+
+        req.response.statusCode = HttpStatus.partialContent;
+        req.response.headers.set(
+          HttpHeaders.contentTypeHeader,
+          req.uri.path.contains('video') ? 'video/mp4' : 'audio/webm',
+        );
+        req.response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-$end/${data.length}',
+        );
+        req.response.headers.contentLength = slice.length;
+        req.response.add(slice);
+        await req.response.close();
+      });
+
+      final String proxiedVideo = await LocalStreamProxy.instance.registerUrl(
+        'http://[::1]:${upstream.port}/video.mp4',
+      );
+      final String proxiedAudio = await LocalStreamProxy.instance.registerUrl(
+        'http://[::1]:${upstream.port}/audio.webm',
+      );
+
+      final HttpClient client = HttpClient();
+      addTearDown(() => client.close(force: true));
+
+      Future<Uint8List> download(String url, {int? fromByte}) async {
+        final HttpClientRequest req = await client.getUrl(Uri.parse(url));
+        if (fromByte != null) {
+          req.headers.set(HttpHeaders.rangeHeader, 'bytes=$fromByte-');
+        }
+        final HttpClientResponse res = await req.close();
+        expect(
+          res.statusCode,
+          fromByte != null ? HttpStatus.partialContent : HttpStatus.ok,
+        );
+        final BytesBuilder builder = BytesBuilder(copy: false);
+        await for (final List<int> chunk in res) {
+          builder.add(chunk);
+        }
+        return builder.takeBytes();
+      }
+
+      final List<Uint8List> results = await Future.wait<Uint8List>(<Future<Uint8List>>[
+        download(proxiedVideo),
+        download(proxiedAudio),
+        download(proxiedVideo, fromByte: 524288),
+        download(proxiedAudio, fromByte: 262144),
+      ]);
+
+      expect(results[0], equals(videoPayload));
+      expect(results[1], equals(audioPayload));
+      expect(results[2], equals(Uint8List.sublistView(videoPayload, 524288)));
+      expect(results[3], equals(Uint8List.sublistView(audioPayload, 262144)));
+    });
   });
 }
