@@ -682,12 +682,14 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   _AccountOptionTile(
                     icon: Icons.auto_awesome_rounded,
                     title: 'Tu Dajov Wrapped ${wrappedStats.year}',
-                    subtitle: wrappedStats.hasRealData
+                    subtitle: wrappedStats.hasEnoughDataForWrapped
                         ? '${wrappedStats.totalMinutes} min • ${wrappedStats.totalPlays} reproducciones • Toca para abrir'
-                        : 'Vista previa interactiva con canciones de ejemplo',
+                        : 'Progreso: ${wrappedStats.uniqueTracksCount}/$kMinUniqueTracksForWrapped canciones • Toca para ver requisitos',
                     onTap: () {
+                      final BuildContext rootContext =
+                          Navigator.of(context, rootNavigator: true).context;
                       Navigator.of(context).pop();
-                      unawaited(showDajovWrappedSheet(context));
+                      unawaited(showDajovWrappedSheet(rootContext));
                     },
                   ),
                   const SizedBox(height: 8),

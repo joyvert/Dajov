@@ -6,6 +6,10 @@ import 'package:flutter/foundation.dart';
 /// todo el año en segundo plano.
 const bool kForceWrappedVisibleForTesting = false;
 
+/// Umbral mínimo de actividad real en la cuenta para desbloquear Dajov Wrapped.
+const int kMinUniqueTracksForWrapped = 3;
+const int kMinPlaysForWrapped = 5;
+
 bool isDajovWrappedSeasonActive([DateTime? now]) {
   if (kForceWrappedVisibleForTesting) return true;
   final DateTime current = now ?? DateTime.now();
@@ -163,7 +167,6 @@ class ListeningStats {
     required this.topArtists,
     required this.hourBuckets,
     this.topGenres = const <String>[],
-    this.isDemo = false,
   });
 
   final int year;
@@ -174,12 +177,14 @@ class ListeningStats {
   /// 4 franjas: [0] Madrugada (0-5), [1] Mañana (6-11), [2] Tarde (12-17), [3] Noche (18-23)
   final List<int> hourBuckets;
   final List<String> topGenres;
-  final bool isDemo;
 
   int get totalMinutes => (totalSeconds / 60).round();
   int get uniqueTracksCount => topTracks.length;
   int get uniqueArtistsCount => topArtists.length;
-  bool get hasRealData => !isDemo && totalPlays > 0;
+  bool get hasRealData => totalPlays > 0;
+  bool get hasEnoughDataForWrapped =>
+      totalPlays >= kMinPlaysForWrapped &&
+      uniqueTracksCount >= kMinUniqueTracksForWrapped;
 
   List<String> get effectiveTopGenres {
     if (topGenres.isNotEmpty) return topGenres;
@@ -301,110 +306,104 @@ class ListeningStats {
         hourBuckets: const <int>[0, 0, 0, 0],
       );
 
-  /// Muestra interactiva con canciones de ejemplo para probar animaciones y fluidez.
-  static ListeningStats demo(int year) => ListeningStats(
-        year: year,
-        totalPlays: 1420,
-        totalSeconds: 16881 * 60,
-        isDemo: true,
-        hourBuckets: const <int>[180, 240, 390, 610],
-        topGenres: const <String>[
-          'Electropop',
-          'Urbano latino',
-          'Synthwave',
-          'Pop rap',
-          'Indie alternativo',
-        ],
-        topTracks: const <WrappedTrackStat>[
-          WrappedTrackStat(
-            trackId: '4NRXx6U8ABQ',
-            title: 'Blinding Lights',
-            artist: 'The Weeknd',
-            album: 'After Hours',
-            genre: 'Synthwave',
-            artworkUrl: 'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
-            playCount: 94,
-            totalSeconds: 94 * 200,
-          ),
-          WrappedTrackStat(
-            trackId: '_ovdm2yX4MA',
-            title: 'Levels',
-            artist: 'Avicii',
-            album: 'True • EDM Classics',
-            genre: 'Electropop',
-            artworkUrl: 'https://i.ytimg.com/vi/_ovdm2yX4MA/hqdefault.jpg',
-            playCount: 78,
-            totalSeconds: 78 * 198,
-          ),
-          WrappedTrackStat(
-            trackId: 'H5v3kku4y6Q',
-            title: 'As It Was',
-            artist: 'Harry Styles',
-            album: "Harry's House",
-            genre: 'Pop global',
-            artworkUrl: 'https://i.ytimg.com/vi/H5v3kku4y6Q/hqdefault.jpg',
-            playCount: 65,
-            totalSeconds: 65 * 167,
-          ),
-          WrappedTrackStat(
-            trackId: 'Cr8K88UcO0s',
-            title: 'Tití Me Preguntó',
-            artist: 'Bad Bunny',
-            album: 'Un Verano Sin Ti',
-            genre: 'Urbano latino',
-            artworkUrl: 'https://i.ytimg.com/vi/Cr8K88UcO0s/hqdefault.jpg',
-            playCount: 57,
-            totalSeconds: 57 * 243,
-          ),
-          WrappedTrackStat(
-            trackId: 'a5uQMwRMHcs',
-            title: 'Instant Crush',
-            artist: 'Daft Punk',
-            album: 'Random Access Memories',
-            genre: 'Electropop',
-            artworkUrl: 'https://i.ytimg.com/vi/a5uQMwRMHcs/hqdefault.jpg',
-            playCount: 49,
-            totalSeconds: 49 * 337,
-          ),
-        ],
-        topArtists: const <WrappedArtistStat>[
-          WrappedArtistStat(
-            artist: 'The Weeknd',
-            playCount: 286,
-            totalSeconds: 959 * 60,
-            artworkUrl: 'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
-            topSongTitle: 'Blinding Lights',
-          ),
-          WrappedArtistStat(
-            artist: 'Avicii',
-            playCount: 214,
-            totalSeconds: 712 * 60,
-            artworkUrl: 'https://i.ytimg.com/vi/_ovdm2yX4MA/hqdefault.jpg',
-            topSongTitle: 'Levels',
-          ),
-          WrappedArtistStat(
-            artist: 'Bad Bunny',
-            playCount: 178,
-            totalSeconds: 640 * 60,
-            artworkUrl: 'https://i.ytimg.com/vi/Cr8K88UcO0s/hqdefault.jpg',
-            topSongTitle: 'Tití Me Preguntó',
-          ),
-          WrappedArtistStat(
-            artist: 'Daft Punk',
-            playCount: 142,
-            totalSeconds: 518 * 60,
-            artworkUrl: 'https://i.ytimg.com/vi/a5uQMwRMHcs/hqdefault.jpg',
-            topSongTitle: 'Instant Crush',
-          ),
-          WrappedArtistStat(
-            artist: 'Harry Styles',
-            playCount: 119,
-            totalSeconds: 410 * 60,
-            artworkUrl: 'https://i.ytimg.com/vi/H5v3kku4y6Q/hqdefault.jpg',
-            topSongTitle: 'As It Was',
-          ),
-        ],
-      );
+  /// Fusión idempotente (sin duplicar conteos) entre caché local y respaldo en
+  /// la nube de la misma cuenta de usuario.
+  static ListeningStats merge(ListeningStats a, ListeningStats b) {
+    if (a.totalPlays == 0 && a.totalSeconds == 0) return b;
+    if (b.totalPlays == 0 && b.totalSeconds == 0) return a;
+
+    final Map<String, WrappedTrackStat> mergedTracks =
+        <String, WrappedTrackStat>{};
+    for (final WrappedTrackStat t in a.topTracks) {
+      if (t.trackId.isNotEmpty) mergedTracks[t.trackId] = t;
+    }
+    for (final WrappedTrackStat t in b.topTracks) {
+      if (t.trackId.isEmpty) continue;
+      final WrappedTrackStat? prev = mergedTracks[t.trackId];
+      if (prev == null) {
+        mergedTracks[t.trackId] = t;
+      } else {
+        mergedTracks[t.trackId] = prev.copyWith(
+          playCount: prev.playCount >= t.playCount ? prev.playCount : t.playCount,
+          totalSeconds: prev.totalSeconds >= t.totalSeconds
+              ? prev.totalSeconds
+              : t.totalSeconds,
+          artworkUrl: prev.artworkUrl.isNotEmpty ? prev.artworkUrl : t.artworkUrl,
+          album: prev.album.isNotEmpty ? prev.album : t.album,
+          genre: prev.genre.isNotEmpty ? prev.genre : t.genre,
+        );
+      }
+    }
+
+    final Map<String, WrappedArtistStat> mergedArtists =
+        <String, WrappedArtistStat>{};
+    for (final WrappedArtistStat art in a.topArtists) {
+      final String k = art.artist.trim().toLowerCase();
+      if (k.isNotEmpty) mergedArtists[k] = art;
+    }
+    for (final WrappedArtistStat art in b.topArtists) {
+      final String k = art.artist.trim().toLowerCase();
+      if (k.isEmpty) continue;
+      final WrappedArtistStat? prev = mergedArtists[k];
+      if (prev == null) {
+        mergedArtists[k] = art;
+      } else {
+        mergedArtists[k] = prev.copyWith(
+          playCount:
+              prev.playCount >= art.playCount ? prev.playCount : art.playCount,
+          totalSeconds: prev.totalSeconds >= art.totalSeconds
+              ? prev.totalSeconds
+              : art.totalSeconds,
+          artworkUrl:
+              prev.artworkUrl.isNotEmpty ? prev.artworkUrl : art.artworkUrl,
+          topSongTitle: prev.topSongTitle.isNotEmpty
+              ? prev.topSongTitle
+              : art.topSongTitle,
+        );
+      }
+    }
+
+    final List<int> buckets = List<int>.generate(4, (int i) {
+      final int va = i < a.hourBuckets.length ? a.hourBuckets[i] : 0;
+      final int vb = i < b.hourBuckets.length ? b.hourBuckets[i] : 0;
+      return va >= vb ? va : vb;
+    });
+
+    final List<WrappedTrackStat> sortedTracks = mergedTracks.values.toList()
+      ..sort((WrappedTrackStat x, WrappedTrackStat y) {
+        final int byPlays = y.playCount.compareTo(x.playCount);
+        if (byPlays != 0) return byPlays;
+        return y.totalSeconds.compareTo(x.totalSeconds);
+      });
+
+    final List<WrappedArtistStat> sortedArtists = mergedArtists.values.toList()
+      ..sort((WrappedArtistStat x, WrappedArtistStat y) {
+        final int byPlays = y.playCount.compareTo(x.playCount);
+        if (byPlays != 0) return byPlays;
+        return y.totalSeconds.compareTo(x.totalSeconds);
+      });
+
+    int sumPlays = 0;
+    int sumSeconds = 0;
+    for (final WrappedTrackStat t in sortedTracks) {
+      sumPlays += t.playCount;
+      sumSeconds += t.totalSeconds;
+    }
+
+    final int maxPlays = a.totalPlays >= b.totalPlays ? a.totalPlays : b.totalPlays;
+    final int maxSecs =
+        a.totalSeconds >= b.totalSeconds ? a.totalSeconds : b.totalSeconds;
+
+    return ListeningStats(
+      year: a.year,
+      totalPlays: maxPlays >= sumPlays ? maxPlays : sumPlays,
+      totalSeconds: maxSecs >= sumSeconds ? maxSecs : sumSeconds,
+      hourBuckets: buckets,
+      topGenres: a.topGenres.isNotEmpty ? a.topGenres : b.topGenres,
+      topTracks: sortedTracks,
+      topArtists: sortedArtists,
+    );
+  }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'year': year,

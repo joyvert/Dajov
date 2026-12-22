@@ -2,14 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
+import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/wrapped/domain/entities/listening_stats.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Registra de forma ligera y 100 % local (compatible offline) el historial de
-/// escucha anual del usuario para alimentar:
-/// 1. Las recomendaciones personalizadas en Inicio («Para ti»).
-/// 2. La experiencia interactiva anual «Dajov Wrapped».
+/// Registra el historial de escucha anual **aislado estrictamente por cuenta (`uid`)**
+/// (con soporte offline local y sincronización en Cloud Firestore por usuario) para alimentar:
+/// 1. Las recomendaciones personalizadas en Inicio («Para ti») de esa cuenta.
+/// 2. La experiencia interactiva anual «Dajov Wrapped» con datos 100 % reales.
 class ListeningStatsNotifier extends Notifier<ListeningStats> {
   static const int _minSecondsToCountPlay = 20;
   static const int _maxStoredTracks = 80;
@@ -23,49 +24,206 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
   int _totalSeconds = 0;
   int _year = DateTime.now().year;
 
+  String _activeUid = 'local-guest';
+  bool _canSyncCloud = false;
+  int _hydrateGeneration = 0;
+
   String? _sessionTrackId;
   double _sessionSecondsAccum = 0.0;
   bool _sessionPlayCounted = false;
   double _unsavedSeconds = 0.0;
   DateTime _lastPersistAt = DateTime.fromMillisecondsSinceEpoch(0);
-  bool _hydrated = false;
+  DateTime _lastCloudSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  String get _prefsKey => 'dajov_wrapped_stats_v1_$_year';
+  String _scopedPrefsKeyFor(String uid) =>
+      'dajov_wrapped_stats_v2_${_year}_$uid';
+  String get _legacyGlobalPrefsKey => 'dajov_wrapped_stats_v1_$_year';
 
   @override
   ListeningStats build() {
+    final ({String uid, String email, bool canSyncCloud}) account = ref.watch(
+      authProfileProvider.select(
+        (AuthProfileState s) => (
+          uid: s.profile.uid.trim().isEmpty
+              ? 'local-guest'
+              : s.profile.uid.trim(),
+          email: s.profile.email.trim().toLowerCase(),
+          canSyncCloud: s.isSignedInToCloud && !s.profile.isAnonymous,
+        ),
+      ),
+    );
+
     _year = DateTime.now().year;
-    unawaited(_hydrate());
+    _activeUid = account.uid;
+    _canSyncCloud = account.canSyncCloud;
+    _resetInMemoryCounters();
+
+    final int generation = ++_hydrateGeneration;
+    unawaited(
+      _hydrateForAccount(
+        uid: account.uid,
+        email: account.email,
+        canSyncCloud: account.canSyncCloud,
+        generation: generation,
+      ),
+    );
     return ListeningStats.empty(_year);
   }
 
-  Future<void> _hydrate() async {
-    if (_hydrated) return;
-    _hydrated = true;
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      final String? raw = prefs.getString(_prefsKey);
-      if (!ref.mounted || raw == null || raw.isEmpty) return;
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return;
-      final ListeningStats loaded =
-          ListeningStats.fromJson(decoded, fallbackYear: _year);
-      _totalPlays = loaded.totalPlays;
-      _totalSeconds = loaded.totalSeconds;
-      for (int i = 0; i < 4; i++) {
-        _hourBuckets[i] = i < loaded.hourBuckets.length ? loaded.hourBuckets[i] : 0;
-      }
-      _tracks.clear();
-      for (final WrappedTrackStat t in loaded.topTracks) {
+  void _resetInMemoryCounters() {
+    _tracks.clear();
+    _artists.clear();
+    for (int i = 0; i < 4; i++) {
+      _hourBuckets[i] = 0;
+    }
+    _totalPlays = 0;
+    _totalSeconds = 0;
+    _sessionTrackId = null;
+    _sessionSecondsAccum = 0.0;
+    _sessionPlayCounted = false;
+    _unsavedSeconds = 0.0;
+    _lastPersistAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _lastCloudSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
+  }
+
+  void _applyLoadedStats(ListeningStats loaded) {
+    _totalPlays = loaded.totalPlays;
+    _totalSeconds = loaded.totalSeconds;
+    for (int i = 0; i < 4; i++) {
+      _hourBuckets[i] =
+          i < loaded.hourBuckets.length ? loaded.hourBuckets[i] : 0;
+    }
+    _tracks.clear();
+    for (final WrappedTrackStat t in loaded.topTracks) {
+      if (t.trackId.isNotEmpty) {
         _tracks[t.trackId] = t;
       }
-      _artists.clear();
-      for (final WrappedArtistStat a in loaded.topArtists) {
-        _artists[_artistKey(a.artist)] = a;
+    }
+    _artists.clear();
+    for (final WrappedArtistStat a in loaded.topArtists) {
+      final String k = _artistKey(a.artist);
+      if (k.isNotEmpty) {
+        _artists[k] = a;
       }
-      _emitState();
+    }
+  }
+
+  /// Verifica si esta cuenta ya era propietaria de biblioteca en este dispositivo
+  /// antes de la migración a claves por `uid`, evitando que cuentas recién creadas
+  /// hereden el historial global anterior.
+  bool _canClaimLegacyDeviceStats(
+    SharedPreferences prefs, {
+    required String uid,
+    required String email,
+  }) {
+    if (uid.isEmpty || uid == 'local-guest') return false;
+    if (email.startsWith('joyvert')) return true;
+
+    final String? cachedAlbums = prefs.getString('dajov_cached_albums_v1_$uid');
+    if (cachedAlbums != null && cachedAlbums.trim().length > 4) {
+      return true;
+    }
+
+    final String? cachedFavs =
+        prefs.getString('dajov_cached_favorites_v1_$uid');
+    if (cachedFavs != null && cachedFavs.contains('"yt-')) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _hydrateForAccount({
+    required String uid,
+    required String email,
+    required bool canSyncCloud,
+    required int generation,
+  }) async {
+    ListeningStats localStats = ListeningStats.empty(_year);
+    bool migratedLegacy = false;
+
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      if (!ref.mounted ||
+          generation != _hydrateGeneration ||
+          _activeUid != uid) {
+        return;
+      }
+
+      final String scopedKey = _scopedPrefsKeyFor(uid);
+      String? raw = prefs.getString(scopedKey);
+
+      if ((raw == null || raw.isEmpty) &&
+          _canClaimLegacyDeviceStats(prefs, uid: uid, email: email)) {
+        final String? legacyRaw = prefs.getString(_legacyGlobalPrefsKey);
+        if (legacyRaw != null && legacyRaw.isNotEmpty) {
+          raw = legacyRaw;
+          migratedLegacy = true;
+          await prefs.setString(scopedKey, legacyRaw);
+          await prefs.remove(_legacyGlobalPrefsKey);
+        }
+      }
+
+      if (raw != null && raw.isNotEmpty) {
+        final Object? decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          localStats = ListeningStats.fromJson(decoded, fallbackYear: _year);
+        }
+      }
+
+      if (!ref.mounted ||
+          generation != _hydrateGeneration ||
+          _activeUid != uid) {
+        return;
+      }
+
+      if (localStats.hasRealData) {
+        _applyLoadedStats(localStats);
+        _emitState();
+      }
     } catch (_) {
-      // Continuar con contadores vacíos si los datos previos no son legibles.
+      // Continuar con estado limpio si la lectura local fallara.
+    }
+
+    if (!canSyncCloud || uid == 'local-guest') return;
+
+    try {
+      final ListeningStats? remoteStats = await ref
+          .read(firestoreLibrarySyncProvider)
+          .fetchWrappedStats(uid: uid, year: _year);
+      if (!ref.mounted ||
+          generation != _hydrateGeneration ||
+          _activeUid != uid) {
+        return;
+      }
+
+      final ListeningStats currentInMemory = state;
+      final ListeningStats baseLocal =
+          ListeningStats.merge(localStats, currentInMemory);
+      final ListeningStats merged = remoteStats != null
+          ? ListeningStats.merge(baseLocal, remoteStats)
+          : baseLocal;
+
+      if (merged.hasRealData) {
+        _applyLoadedStats(merged);
+        _emitState();
+        await _persistLocalForUid(uid, state);
+
+        final bool shouldPushCloud = migratedLegacy ||
+            remoteStats == null ||
+            merged.totalPlays > remoteStats.totalPlays ||
+            merged.totalSeconds > remoteStats.totalSeconds;
+        if (shouldPushCloud) {
+          _lastCloudSyncAt = DateTime.now();
+          unawaited(
+            ref
+                .read(firestoreLibrarySyncProvider)
+                .saveWrappedStats(uid: uid, stats: state)
+                .catchError((Object _) {}),
+          );
+        }
+      }
+    } catch (_) {
+      // Mantener estadísticas locales si el dispositivo está sin conexión.
     }
   }
 
@@ -95,13 +253,13 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
     if (!_sessionPlayCounted && _sessionSecondsAccum >= _minSecondsToCountPlay) {
       _sessionPlayCounted = true;
       _registerPlay(track);
-      unawaited(_persist(force: true));
+      unawaited(_persist(force: true, allowCloudPush: true));
       return;
     }
 
     if (DateTime.now().difference(_lastPersistAt).inSeconds >= 18) {
       _emitState();
-      unawaited(_persist(force: false));
+      unawaited(_persist(force: false, allowCloudPush: false));
     }
   }
 
@@ -112,7 +270,7 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
       _sessionPlayCounted = true;
       _registerPlay(track);
     }
-    unawaited(_persist(force: true));
+    unawaited(_persist(force: true, allowCloudPush: true));
   }
 
   void _addSeconds(DajovTrack track, int seconds) {
@@ -241,22 +399,50 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
     );
   }
 
-  Future<void> _persist({required bool force}) async {
-    if (!force && DateTime.now().difference(_lastPersistAt).inSeconds < 15) {
-      return;
-    }
-    _lastPersistAt = DateTime.now();
+  Future<void> _persistLocalForUid(String uid, ListeningStats snapshot) async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefsKey, jsonEncode(state.toJson()));
+      await prefs.setString(
+        _scopedPrefsKeyFor(uid),
+        jsonEncode(snapshot.toJson()),
+      );
     } catch (_) {
       // Silencioso en caso de restricción de almacenamiento.
     }
   }
 
+  Future<void> _persist({
+    required bool force,
+    required bool allowCloudPush,
+  }) async {
+    final DateTime now = DateTime.now();
+    if (!force && now.difference(_lastPersistAt).inSeconds < 15) {
+      return;
+    }
+    _lastPersistAt = now;
+    final String uid = _activeUid;
+    final ListeningStats snapshot = state;
+    await _persistLocalForUid(uid, snapshot);
+
+    if (allowCloudPush &&
+        _canSyncCloud &&
+        uid != 'local-guest' &&
+        now.difference(_lastCloudSyncAt).inSeconds >= 40) {
+      _lastCloudSyncAt = now;
+      unawaited(
+        ref
+            .read(firestoreLibrarySyncProvider)
+            .saveWrappedStats(uid: uid, stats: snapshot)
+            .catchError((Object _) {}),
+      );
+    }
+  }
+
   static String _primaryArtistName(String raw) {
     final String first = raw
-        .split(RegExp(r'[,•&/]|\bft\.?\b|\bfeat\.?\b|\bx\b', caseSensitive: false))
+        .split(
+          RegExp(r'[,•&/]|\bft\.?\b|\bfeat\.?\b|\bx\b', caseSensitive: false),
+        )
         .first
         .trim();
     return first.isEmpty ? raw.trim() : first;

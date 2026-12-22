@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dajov/features/library/domain/entities/dajov_album.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
+import 'package:dajov/features/wrapped/domain/entities/listening_stats.dart';
 
 class CloudFavoritesSnapshot {
   const CloudFavoritesSnapshot({
@@ -241,5 +242,33 @@ class FirestoreLibrarySyncService {
               DajovAlbum.fromJson(doc.data()),
         )
         .toList(growable: false);
+  }
+
+  Future<ListeningStats?> fetchWrappedStats({
+    required String uid,
+    required int year,
+  }) async {
+    if (uid.isEmpty) return null;
+    final DocumentSnapshot<Map<String, dynamic>> snapshot =
+        await _userDoc(uid).get();
+    final Map<String, dynamic>? data = snapshot.data();
+    if (data == null) return null;
+    final Object? raw = data['wrappedStats_$year'];
+    if (raw is! Map<String, dynamic>) return null;
+    return ListeningStats.fromJson(raw, fallbackYear: year);
+  }
+
+  Future<void> saveWrappedStats({
+    required String uid,
+    required ListeningStats stats,
+  }) async {
+    if (uid.isEmpty) return;
+    await _userDoc(uid).set(
+      <String, Object?>{
+        'wrappedStats_${stats.year}': stats.toJson(),
+        'wrappedUpdatedAt': FieldValue.serverTimestamp(),
+      },
+      SetOptions(merge: true),
+    );
   }
 }

@@ -18,10 +18,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-Future<void> showDajovWrappedSheet(
-  BuildContext context, {
-  bool? forceDemo,
-}) {
+Future<void> showDajovWrappedSheet(BuildContext context) {
+  final ListeningStats stats = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(listeningStatsProvider);
+
+  if (!stats.hasEnoughDataForWrapped) {
+    return showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) =>
+          _WrappedInsufficientDataDialog(stats: stats),
+    );
+  }
+
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -29,15 +39,150 @@ Future<void> showDajovWrappedSheet(
     enableDrag: false,
     backgroundColor: Colors.transparent,
     builder: (BuildContext sheetContext) {
-      return DajovWrappedStoriesSheet(forceDemo: forceDemo);
+      return const DajovWrappedStoriesSheet();
     },
   );
 }
 
-class DajovWrappedStoriesSheet extends ConsumerStatefulWidget {
-  const DajovWrappedStoriesSheet({super.key, this.forceDemo});
+class _WrappedInsufficientDataDialog extends StatelessWidget {
+  const _WrappedInsufficientDataDialog({required this.stats});
 
-  final bool? forceDemo;
+  final ListeningStats stats;
+
+  @override
+  Widget build(BuildContext context) {
+    final int songsDone =
+        stats.uniqueTracksCount.clamp(0, kMinUniqueTracksForWrapped);
+    final int playsDone = stats.totalPlays.clamp(0, kMinPlaysForWrapped);
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: DajovColors.petrolDark,
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(
+              color: DajovColors.cyan.withValues(alpha: 0.45),
+              width: 1.2,
+            ),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.55),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: DajovColors.cyan.withValues(alpha: 0.16),
+                    border: Border.all(
+                      color: DajovColors.cyan.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.auto_awesome_rounded,
+                    color: DajovColors.cyanBright,
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Aún no hay suficientes canciones',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: DajovColors.textPrimary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Todavía no has escuchado las suficientes canciones en esta cuenta como para poder ver tu Dajov Wrapped ${stats.year}.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: DajovColors.textSecondary,
+                        height: 1.4,
+                      ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: DajovColors.petrolElevated,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: DajovColors.hairlineBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Tu progreso actual:',
+                        style: TextStyle(
+                          color: DajovColors.cyanBright,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '• Canciones distintas escuchadas: $songsDone de $kMinUniqueTracksForWrapped\n'
+                        '• Reproducciones acumuladas: $playsDone de $kMinPlaysForWrapped',
+                        style: const TextStyle(
+                          color: DajovColors.textPrimary,
+                          fontSize: 12.5,
+                          height: 1.45,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: DajovColors.cyan,
+                      foregroundColor: DajovColors.petrolDark,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text(
+                      'Entendido',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class DajovWrappedStoriesSheet extends ConsumerStatefulWidget {
+  const DajovWrappedStoriesSheet({super.key});
 
   @override
   ConsumerState<DajovWrappedStoriesSheet> createState() =>
@@ -55,7 +200,6 @@ class _DajovWrappedStoriesSheetState
   final GlobalKey _storyCaptureKey = GlobalKey();
 
   int _currentChapter = 0;
-  bool _useDemo = false;
   bool _isExporting = false;
   bool _hideChromeForCapture = false;
   bool _chapter4VideoActive = false;
@@ -76,8 +220,6 @@ class _DajovWrappedStoriesSheetState
   @override
   void initState() {
     super.initState();
-    final ListeningStats real = ref.read(listeningStatsProvider);
-    _useDemo = widget.forceDemo ?? !real.hasRealData;
 
     _verticalController = PageController();
     _waveController = AnimationController(
@@ -288,9 +430,10 @@ class _DajovWrappedStoriesSheetState
 
   @override
   Widget build(BuildContext context) {
-    final ListeningStats realStats = ref.watch(listeningStatsProvider);
-    final ListeningStats stats =
-        _useDemo ? ListeningStats.demo(realStats.year) : realStats;
+    final ListeningStats stats = ref.watch(listeningStatsProvider);
+    if (!stats.hasEnoughDataForWrapped) {
+      return Center(child: _WrappedInsufficientDataDialog(stats: stats));
+    }
     final String rawUserName = ref.watch(
       authProfileProvider.select((AuthProfileState s) => s.profile.displayName),
     );
@@ -512,69 +655,31 @@ class _DajovWrappedStoriesSheetState
                             ),
                           ],
                         ),
-                        if (_useDemo || realStats.hasRealData)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: <Widget>[
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 9,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color:
-                                        Colors.black.withValues(alpha: 0.50),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: DajovColors.cyan
-                                          .withValues(alpha: 0.42),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    _useDemo
-                                        ? 'MUESTRA DEMO • ${_currentChapter + 1}/$_chapterCount'
-                                        : 'WRAPPED ${stats.year} • ${_currentChapter + 1}/$_chapterCount',
-                                    style: TextStyle(
-                                      color: DajovColors.cyanBright,
-                                      fontSize: 9.8,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.8,
-                                    ),
-                                  ),
-                                ),
-                                if (realStats.hasRealData) ...<Widget>[
-                                  const SizedBox(width: 6),
-                                  GestureDetector(
-                                    onTap: () {
-                                      _cachedMatrixArtworks = null;
-                                      setState(() => _useDemo = !_useDemo);
-                                    },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 9,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: Text(
-                                        _useDemo ? 'Ver mis datos' : 'Ver demo',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 9.8,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.50),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: DajovColors.cyan.withValues(alpha: 0.42),
+                              ),
+                            ),
+                            child: Text(
+                              'WRAPPED ${stats.year} • ${_currentChapter + 1}/$_chapterCount',
+                              style: TextStyle(
+                                color: DajovColors.cyanBright,
+                                fontSize: 9.8,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.8,
+                              ),
                             ),
                           ),
+                        ),
                       ],
                     ),
                   ),

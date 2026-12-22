@@ -127,9 +127,9 @@ class _WrappedHomeBannerState extends ConsumerState<WrappedHomeBanner> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        stats.hasRealData
+                        stats.hasEnoughDataForWrapped
                             ? '${stats.totalMinutes} min escuchados • ${stats.totalPlays} reproducciones. Toca para revivir tu año.'
-                            : 'Recorre tu resumen anual interactivo (vista previa lista para probar).',
+                            : 'Escucha al menos $kMinUniqueTracksForWrapped canciones en tu cuenta para desbloquear tu Wrapped (${stats.uniqueTracksCount}/$kMinUniqueTracksForWrapped).',
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
