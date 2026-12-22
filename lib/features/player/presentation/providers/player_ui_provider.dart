@@ -880,38 +880,35 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     if (localOfflinePath != null && engine != null) {
       final bool isOnline = await hasLiveInternetConnection();
       if (!ref.mounted || generation != _loadGeneration) return;
-      final bool playLocalNow = !isOnline || targetMode == PlaybackMode.audio;
-      if (playLocalNow) {
-        try {
-          await engine.loadLocalAudioFile(
-            filePath: localOfflinePath,
-            mediaId: track.videoId ?? track.id,
-            startPosition: Duration.zero,
-            autoPlay: true,
-          );
-          if (!ref.mounted || generation != _loadGeneration) return;
-          _isLoadingTrack = false;
-          ref.read(audioHandlerProvider)?.updateNowPlaying(
-                track,
-                resolvedDuration: engine.duration,
-              );
-          state = state.copyWith(
-            mode: PlaybackMode.audio,
-            isPlaying: engine.isPlaying,
-            isBuffering: false,
-            hasActiveStream: true,
-            isPlayingOffline: !isOnline,
-            audioBitrateKbps: 128,
-            clearError: true,
-          );
-          _consumePendingFadeIn();
-          if (isOnline) {
-            _prefetchNextInQueue();
-          }
-          return;
-        } catch (_) {
-          // Si el archivo local fallara, continuar hacia streaming normal.
+      try {
+        await engine.loadLocalAudioFile(
+          filePath: localOfflinePath,
+          mediaId: track.videoId ?? track.id,
+          startPosition: Duration.zero,
+          autoPlay: true,
+        );
+        if (!ref.mounted || generation != _loadGeneration) return;
+        _isLoadingTrack = false;
+        ref.read(audioHandlerProvider)?.updateNowPlaying(
+              track,
+              resolvedDuration: engine.duration,
+            );
+        state = state.copyWith(
+          mode: PlaybackMode.audio,
+          isPlaying: engine.isPlaying,
+          isBuffering: false,
+          hasActiveStream: true,
+          isPlayingOffline: true,
+          audioBitrateKbps: 128,
+          clearError: true,
+        );
+        _consumePendingFadeIn();
+        if (isOnline) {
+          _prefetchNextInQueue();
         }
+        return;
+      } catch (_) {
+        // Si el archivo local fallara, continuar hacia streaming normal.
       }
     }
 

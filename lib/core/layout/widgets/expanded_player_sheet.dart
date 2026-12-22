@@ -305,13 +305,11 @@ class _AudioVideoSwitchPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String videoLabel = isOfflineLocked
-        ? 'Sin conexión'
-        : (!hasOfficialVideo
-            ? 'Sin Video'
-            : (qualityLabel != null && mode == PlaybackMode.video
-                ? 'Video $qualityLabel'
-                : 'Video HD'));
+    final String videoLabel = !hasOfficialVideo
+        ? 'Sin Video'
+        : (qualityLabel != null && mode == PlaybackMode.video
+            ? 'Video $qualityLabel'
+            : 'Video HD');
 
     return DajovGlassContainer.pill(
       padding: const EdgeInsets.all(4),
@@ -319,7 +317,7 @@ class _AudioVideoSwitchPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           _SwitchSegment(
-            label: 'Audio',
+            label: isOfflineLocked ? 'Audio Local' : 'Audio',
             icon: Icons.music_note_rounded,
             isSelected: mode == PlaybackMode.audio,
             isEnabled: !isSwitching,
@@ -327,18 +325,20 @@ class _AudioVideoSwitchPill extends StatelessWidget {
                 ? null
                 : onToggle,
           ),
-          const SizedBox(width: 4),
-          _SwitchSegment(
-            label: videoLabel,
-            icon: Icons.videocam_rounded,
-            isSelected: mode == PlaybackMode.video,
-            isEnabled: hasOfficialVideo && !isSwitching,
-            onTap: (!hasOfficialVideo ||
-                    mode == PlaybackMode.video ||
-                    isSwitching)
-                ? null
-                : onToggle,
-          ),
+          if (!isOfflineLocked) ...<Widget>[
+            const SizedBox(width: 4),
+            _SwitchSegment(
+              label: videoLabel,
+              icon: Icons.videocam_rounded,
+              isSelected: mode == PlaybackMode.video,
+              isEnabled: hasOfficialVideo && !isSwitching,
+              onTap: (!hasOfficialVideo ||
+                      mode == PlaybackMode.video ||
+                      isSwitching)
+                  ? null
+                  : onToggle,
+            ),
+          ],
         ],
       ),
     );
