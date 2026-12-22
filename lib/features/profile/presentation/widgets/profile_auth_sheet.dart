@@ -11,7 +11,9 @@ import 'package:dajov/core/update/app_update_provider.dart';
 import 'package:dajov/features/dedications/domain/entities/track_dedication.dart';
 import 'package:dajov/features/dedications/presentation/providers/dedications_provider.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
+import 'package:dajov/features/player/domain/entities/dajov_eq_preset.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
+import 'package:dajov/features/player/presentation/widgets/equalizer_studio_sheet.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/profile/presentation/widgets/user_profile_avatar.dart';
@@ -437,6 +439,9 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
     final int crossfadeSeconds = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.crossfadeSeconds),
     );
+    final DajovAudioEqConfig eqConfig = ref.watch(
+      playerUiProvider.select((PlayerUiState s) => s.eqConfig),
+    );
     final ListeningStats wrappedStats = ref.watch(listeningStatsProvider);
     final AppUpdateState updateState = ref.watch(appUpdateProvider);
 
@@ -705,6 +710,17 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   ),
                   onTap: () => unawaited(_openThemeColorPicker(activeTheme)),
                 ),
+                if (!kIsWeb) ...<Widget>[
+                  const SizedBox(height: 8),
+                  _AccountOptionTile(
+                    icon: Icons.equalizer_rounded,
+                    title: 'Sonido & Ecualizador Studio',
+                    subtitle: eqConfig.enabled
+                        ? 'Activo: ${eqConfig.preset.label} (5 bandas + MBC) • Toca para ajustar'
+                        : 'Desactivado • Toca para configurar ecualizador',
+                    onTap: () => unawaited(showEqualizerStudioSheet(context)),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 _AccountOptionTile(
                   icon: Icons.graphic_eq_rounded,

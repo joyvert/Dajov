@@ -22,6 +22,7 @@ import 'package:dajov/features/lyrics/presentation/widgets/synced_lyrics_view.da
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/presentation/providers/player_engine_providers.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
+import 'package:dajov/features/player/presentation/widgets/equalizer_studio_sheet.dart';
 import 'package:dajov/features/share_cards/presentation/widgets/share_card_studio_sheet.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1455,6 +1456,13 @@ class _ExpandedControlsPanel extends StatelessWidget {
                 }
               },
             ),
+            if (!kIsWeb)
+              _QuickFeatureChip(
+                icon: Icons.equalizer_rounded,
+                label: 'Sonido',
+                isActive: playerState.eqConfig.enabled,
+                onTap: () => unawaited(showEqualizerStudioSheet(context)),
+              ),
             _QuickFeatureChip(
               icon: Icons.share_rounded,
               label: 'Tarjeta',

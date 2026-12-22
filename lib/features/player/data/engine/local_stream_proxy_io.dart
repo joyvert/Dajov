@@ -117,8 +117,9 @@ class LocalStreamProxy {
       final bool isHead = request.method.toUpperCase() == 'HEAD';
 
       final int firstStart = parsedRange.start;
-      final int targetInitialSize =
-          firstStart == 0 ? _initialChunkSize : _chunkSize;
+      // Mantener siempre 256 KB en el primer bloque de cada solicitud (incluyendo seeks)
+      // para arranque instantáneo y compatibilidad 100% sin 403 en streams Opus 48 kHz (VISIONOS).
+      const int targetInitialSize = _initialChunkSize;
       final int firstChunkEnd = parsedRange.end != null
           ? (parsedRange.end! < firstStart + targetInitialSize - 1
               ? parsedRange.end!

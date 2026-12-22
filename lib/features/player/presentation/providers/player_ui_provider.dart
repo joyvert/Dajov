@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:dajov/core/network/connectivity_probe.dart';
@@ -11,6 +12,7 @@ import 'package:dajov/features/offline/presentation/providers/offline_downloads_
 import 'package:dajov/features/player/data/engine/dajov_audio_handler.dart';
 import 'package:dajov/features/player/data/engine/dajov_media_engine.dart';
 import 'package:dajov/features/player/data/engine/web_youtube_bridge.dart';
+import 'package:dajov/features/player/domain/entities/dajov_eq_preset.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:dajov/features/player/domain/entities/playback_enums.dart';
 import 'package:dajov/features/player/presentation/providers/player_engine_providers.dart';
@@ -47,6 +49,7 @@ class PlayerUiState {
     this.hasActiveStream = false,
     this.isPlayingOffline = false,
     this.crossfadeSeconds = 2,
+    this.eqConfig = const DajovAudioEqConfig(),
     this.videoQualityLabel,
     this.audioBitrateKbps,
     this.errorMessage,
@@ -70,6 +73,7 @@ class PlayerUiState {
   final bool hasActiveStream;
   final bool isPlayingOffline;
   final int crossfadeSeconds;
+  final DajovAudioEqConfig eqConfig;
   final String? videoQualityLabel;
   final int? audioBitrateKbps;
   final String? errorMessage;
@@ -114,6 +118,7 @@ class PlayerUiState {
     bool? hasActiveStream,
     bool? isPlayingOffline,
     int? crossfadeSeconds,
+    DajovAudioEqConfig? eqConfig,
     String? videoQualityLabel,
     int? audioBitrateKbps,
     String? errorMessage,
@@ -139,6 +144,7 @@ class PlayerUiState {
       hasActiveStream: hasActiveStream ?? this.hasActiveStream,
       isPlayingOffline: isPlayingOffline ?? this.isPlayingOffline,
       crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
+      eqConfig: eqConfig ?? this.eqConfig,
       videoQualityLabel: clearStreamMetadata
           ? null
           : (videoQualityLabel ?? this.videoQualityLabel),
@@ -171,13 +177,14 @@ class PlayerUiState {
         other.hasActiveStream == hasActiveStream &&
         other.isPlayingOffline == isPlayingOffline &&
         other.crossfadeSeconds == crossfadeSeconds &&
+        other.eqConfig == eqConfig &&
         other.videoQualityLabel == videoQualityLabel &&
         other.audioBitrateKbps == audioBitrateKbps &&
         other.errorMessage == errorMessage;
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll(<Object?>[
         currentTrack,
         Object.hashAll(queue),
         isPlaying,
@@ -195,10 +202,11 @@ class PlayerUiState {
         hasActiveStream,
         isPlayingOffline,
         crossfadeSeconds,
+        eqConfig,
         videoQualityLabel,
         audioBitrateKbps,
         errorMessage,
-      );
+      ]);
 }
 
 class PlayerUiNotifier extends Notifier<PlayerUiState> {
@@ -268,6 +276,9 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
   static const String _volumePrefKey = 'dajov_audio_volume_v1';
   static const String _crossfadePrefKey = 'dajov_audio_crossfade_sec_v1';
+  static const String _eqEnabledPrefKey = 'dajov_audio_eq_enabled_v1';
+  static const String _eqPresetPrefKey = 'dajov_audio_eq_preset_v1';
+  static const String _eqBandsPrefKey = 'dajov_audio_eq_bands_v1';
 
   Future<void> _loadAudioPreferences() async {
     try {
@@ -276,17 +287,83 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
           (prefs.getDouble(_volumePrefKey) ?? 1.0).clamp(0.0, 1.0);
       final int savedCrossfade =
           (prefs.getInt(_crossfadePrefKey) ?? 2).clamp(0, 4);
+      final bool eqEnabled = prefs.getBool(_eqEnabledPrefKey) ?? true;
+      final DajovEqPresetId eqPreset =
+          DajovEqPresetId.fromId(prefs.getString(_eqPresetPrefKey));
+      List<double> eqBands = eqPreset.gainsDb;
+      final String? rawBands = prefs.getString(_eqBandsPrefKey);
+      if (rawBands != null && rawBands.isNotEmpty) {
+        final Object? decoded = jsonDecode(rawBands);
+        if (decoded is List<dynamic> && decoded.length == 5) {
+          eqBands = decoded
+              .map((dynamic e) => (e is num ? e.toDouble() : 0.0)
+                  .clamp(DajovAudioEqConfig.minGainDb, DajovAudioEqConfig.maxGainDb))
+              .toList(growable: false);
+        }
+      }
+      final DajovAudioEqConfig loadedEq = DajovAudioEqConfig(
+        enabled: eqEnabled,
+        preset: eqPreset,
+        bandsDb: eqBands,
+      );
       if (!ref.mounted) return;
       state = state.copyWith(
         volume: savedVol,
         isMuted: savedVol == 0.0,
         crossfadeSeconds: savedCrossfade,
+        eqConfig: loadedEq,
       );
       final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
       if (engine != null) {
+        unawaited(engine.setEqualizerConfig(loadedEq));
         unawaited(engine.setVolume(savedVol));
       }
     } catch (_) {}
+  }
+
+  Future<void> _applyAndPersistEq(DajovAudioEqConfig nextEq) async {
+    state = state.copyWith(eqConfig: nextEq);
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine != null) {
+      await engine.setEqualizerConfig(nextEq);
+    }
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_eqEnabledPrefKey, nextEq.enabled);
+      await prefs.setString(_eqPresetPrefKey, nextEq.preset.id);
+      await prefs.setString(_eqBandsPrefKey, jsonEncode(nextEq.bandsDb));
+    } catch (_) {}
+  }
+
+  Future<void> setEqEnabled(bool enabled) async {
+    await _applyAndPersistEq(state.eqConfig.copyWith(enabled: enabled));
+  }
+
+  Future<void> selectEqPreset(DajovEqPresetId preset) async {
+    if (preset == DajovEqPresetId.custom) return;
+    await _applyAndPersistEq(
+      DajovAudioEqConfig(
+        enabled: true,
+        preset: preset,
+        bandsDb: preset.gainsDb,
+      ),
+    );
+  }
+
+  Future<void> setEqBandGain(int bandIndex, double gainDb) async {
+    if (bandIndex < 0 || bandIndex >= 5) return;
+    final List<double> updated = List<double>.from(state.eqConfig.effectiveBandsDb);
+    updated[bandIndex] = gainDb.clamp(
+      DajovAudioEqConfig.minGainDb,
+      DajovAudioEqConfig.maxGainDb,
+    );
+    await _applyAndPersistEq(
+      DajovAudioEqConfig(
+        enabled: true,
+        preset: DajovEqPresetId.custom,
+        bandsDb: updated,
+      ),
+    );
   }
 
   Future<void> setCrossfadeSeconds(int seconds) async {

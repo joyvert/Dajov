@@ -29,29 +29,9 @@ class YtMusicInnerTubeDatasource {
 
   static const List<_InnerTubeNativeClientSpec> _streamClients =
       <_InnerTubeNativeClientSpec>[
-    // IOS_PRODUCER entrega flujos MP4/AAC (mp4a.40.2) y H.264 (avc1) completos
-    // sin corte 403 a los 256 KB ni requisito de GVS PO Token.
-    _InnerTubeNativeClientSpec(
-      clientIdHeader: '92',
-      clientVersion: '0.147.945',
-      userAgent:
-          'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
-      requiresVisitorData: false,
-      clientContext: <String, Object?>{
-        'clientName': 'IOS_PRODUCER',
-        'clientVersion': '0.147.945',
-        'deviceMake': 'Apple',
-        'deviceModel': 'iPhone16,2',
-        'userAgent':
-            'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
-        'osName': 'iPhone',
-        'osVersion': '18.3.2.22D82',
-        'hl': 'es',
-        'gl': 'US',
-      },
-    ),
-    // VISIONOS 1.02 con visitorData sirve como respaldo de alta tasa de bits
-    // (Opus 160 kbps / AAC + Video HD) sin descifrado JS ni corte 403.
+    // VISIONOS 1.02 con visitorData entrega Opus ~140-165 kbps a 48 kHz nativos
+    // (+31 dB de aire/agudos sobre 15.8 kHz sin pérdida de remuestreo Bluetooth)
+    // además de AAC y Video HD sin descifrado JS ni corte 403.
     _InnerTubeNativeClientSpec(
       clientIdHeader: '101',
       clientVersion: '1.02',
@@ -67,6 +47,27 @@ class YtMusicInnerTubeDatasource {
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
         'osName': 'visionOS',
         'osVersion': '26.5.23O471',
+        'hl': 'es',
+        'gl': 'US',
+      },
+    ),
+    // IOS_PRODUCER sirve como respaldo inmediato MP4/AAC (mp4a.40.2) + H.264 (avc1)
+    // sin requisito de visitorData ni GVS PO Token.
+    _InnerTubeNativeClientSpec(
+      clientIdHeader: '92',
+      clientVersion: '0.147.945',
+      userAgent:
+          'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+      requiresVisitorData: false,
+      clientContext: <String, Object?>{
+        'clientName': 'IOS_PRODUCER',
+        'clientVersion': '0.147.945',
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'userAgent':
+            'com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
         'hl': 'es',
         'gl': 'US',
       },
@@ -512,16 +513,18 @@ class YtMusicInnerTubeDatasource {
             })
             .toList()
           ..sort((Map<String, dynamic> a, Map<String, dynamic> b) {
-            final int aMp4 =
-                ((a['mimeType'] as String?) ?? '').startsWith('audio/mp4')
-                    ? 1
-                    : 0;
-            final int bMp4 =
-                ((b['mimeType'] as String?) ?? '').startsWith('audio/mp4')
-                    ? 1
-                    : 0;
-            if (aMp4 != bMp4) return bMp4.compareTo(aMp4);
-            return _asInt(b['bitrate']).compareTo(_asInt(a['bitrate']));
+            // Priorizar Opus de alta tasa (>=110 kbps, 48 kHz nativo, espectro completo 20 kHz)
+            // sobre AAC 128 kbps (44.1 kHz, corte a 15.5 kHz) para máxima nitidez en libmpv.
+            final String aMime = ((a['mimeType'] as String?) ?? '').toLowerCase();
+            final String bMime = ((b['mimeType'] as String?) ?? '').toLowerCase();
+            final int aBps = _asInt(a['bitrate']);
+            final int bBps = _asInt(b['bitrate']);
+            final int aHqOpus =
+                (aMime.contains('opus') && aBps >= 110000) ? 1 : 0;
+            final int bHqOpus =
+                (bMime.contains('opus') && bBps >= 110000) ? 1 : 0;
+            if (aHqOpus != bHqOpus) return bHqOpus.compareTo(aHqOpus);
+            return bBps.compareTo(aBps);
           });
 
         String? audioUrl;

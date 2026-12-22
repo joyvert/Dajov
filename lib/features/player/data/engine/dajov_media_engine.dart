@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dajov/core/platform/android_background_bridge.dart';
 import 'package:dajov/features/player/data/engine/local_stream_proxy.dart';
+import 'package:dajov/features/player/domain/entities/dajov_eq_preset.dart';
 import 'package:dajov/features/player/domain/entities/playback_enums.dart';
 import 'package:dajov/features/search/domain/entities/search_models.dart';
 import 'package:flutter/foundation.dart';
@@ -29,6 +30,7 @@ class DajovMediaEngine with WidgetsBindingObserver {
   }
 
   double _lastRequestedVolume = 1.0;
+  DajovAudioEqConfig _eqConfig = const DajovAudioEqConfig();
 
   void _onNativeLimiterChanged() {
     if (_isDisposed) return;
@@ -50,14 +52,26 @@ class DajovMediaEngine with WidgetsBindingObserver {
   Future<void> _applyInitialAudioTuning() async {
     if (kIsWeb || _player.platform is! NativePlayer) return;
     final dynamic native = _player.platform;
-    // Sin filtros lavfi externos para evitar "Audio filter initialized failed!" en Android.
-    await _setNativePropertySafe(native, 'af', '');
     await _setNativePropertySafe(native, 'volume-max', '125');
-    // Fuerza salida estéreo optimizada y normalización de mezcla para evitar
-    // caídas de -3 dB en pistas multicanal sin filtros lavfi incompatibles.
+    // Salida PCM en punto flotante de 32 bits (IEEE 754) para preservar toda la
+    // resolución dinámica sin pérdida por redondeo hacia Bluetooth 48 kHz.
+    await _setNativePropertySafe(native, 'audio-format', 'float');
     await _setNativePropertySafe(native, 'audio-channels', 'stereo');
     await _setNativePropertySafe(native, 'audio-normalize-downmix', 'yes');
     await _setNativePropertySafe(native, 'audio-pitch-correction', 'yes');
+    await _setNativePropertySafe(native, 'af', _eqConfig.toMpvLavfiFilter());
+  }
+
+  /// Actualiza en vivo el ecualizador paramétrico de 5 bandas (`ff_af_equalizer`).
+  Future<void> setEqualizerConfig(DajovAudioEqConfig config) async {
+    _eqConfig = config;
+    if (_isDisposed || kIsWeb || _player.platform is! NativePlayer) return;
+    await _setNativePropertySafe(
+      _player.platform,
+      'af',
+      config.toMpvLavfiFilter(),
+    );
+    await setVolume(_lastRequestedVolume);
   }
 
   /// Limpia cualquier filtro de audio de libmpv en caso de error inesperado.
@@ -413,14 +427,16 @@ class DajovMediaEngine with WidgetsBindingObserver {
     final bool hasNativeLimiter = !kIsWeb &&
         defaultTargetPlatform == TargetPlatform.android &&
         AndroidBackgroundBridge.instance.nativeAudioLimiterActive.value;
-    // Si Android DynamicsProcessing/LoudnessEnhancer está activo, mantiene
-    // 100 % en mpv (el limitador nativo aporta +4.5 dB limpios sin clipping).
-    // Si no, aplica ganancia balanceada de 120 % en mpv.
+    // Con DynamicsProcessing (MBC 3 bandas + Limitador) activo en Android,
+    // mpv entrega 100 % float32 limpio sin recorte. Sin limitador nativo
+    // (Windows/otros), aplica compensación automática de headroom del EQ.
+    final double headroom =
+        hasNativeLimiter ? 1.0 : _eqConfig.softwareHeadroomMultiplier;
     final double effectivePercent = kIsWeb
         ? clamped * 100.0
         : (hasNativeLimiter
             ? clamped * 100.0
-            : (clamped * 120.0).clamp(0.0, 125.0));
+            : (clamped * 118.0 * headroom).clamp(0.0, 125.0));
     await _player.setVolume(effectivePercent);
   }
 
