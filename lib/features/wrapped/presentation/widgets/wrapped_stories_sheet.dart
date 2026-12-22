@@ -63,7 +63,7 @@ class _DajovWrappedStoriesSheetState
 
   static const List<int> _chapterSeconds = <int>[
     7, // 0: Intro ondas + globo
-    9, // 1: Minutos escuchados con palabras ascendentes
+    10, // 1: Minutos escuchados con palabras ascendentes
     9, // 2: Top géneros interactivos
     8, // 3: Química musical (corazón 3D iridiscente)
     15, // 4: Matriz de portadas -> zoom #1 -> video clip de fondo
@@ -1053,7 +1053,7 @@ class _Chapter1MinutesState extends State<_Chapter1Minutes>
     super.initState();
     _countController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 3400),
+      duration: const Duration(milliseconds: 6000),
     );
     _leadTimer = Timer(const Duration(milliseconds: 1350), () {
       if (!mounted) return;
@@ -1079,20 +1079,15 @@ class _Chapter1MinutesState extends State<_Chapter1Minutes>
     return out.toString();
   }
 
-  static ({String word, double scale}) _milestoneForProgress(
-    double t,
-    int targetMinutes,
-  ) {
-    if (t < 0.14) return (word: 'Bien', scale: 0.96);
-    if (t < 0.28) return (word: 'Bueno', scale: 1.00);
-    if (t < 0.44) return (word: 'Muy bueno', scale: 1.04);
-    if (t < 0.60) return (word: 'Genial', scale: 1.08);
-    if (t < 0.76) return (word: 'Excelente', scale: 1.13);
-    if (t < 0.90) return (word: 'Increíble', scale: 1.18);
-    if (targetMinutes >= 20000) {
-      return (word: '¡Legendario!', scale: 1.24);
-    }
-    return (word: '¡Estupendo!', scale: 1.22);
+  static ({String word, double scale}) _milestoneForMinutes(int minutes) {
+    if (minutes < 500) return (word: 'Bien', scale: 0.96);
+    if (minutes < 1000) return (word: 'Bueno', scale: 1.00);
+    if (minutes < 1500) return (word: 'Muy bueno', scale: 1.04);
+    if (minutes < 2000) return (word: 'Genial', scale: 1.08);
+    if (minutes < 3000) return (word: 'Excelente', scale: 1.13);
+    if (minutes < 5000) return (word: 'Increíble', scale: 1.18);
+    if (minutes < 20000) return (word: '¡Estupendo!', scale: 1.22);
+    return (word: '¡Legendario!', scale: 1.24);
   }
 
   @override
@@ -1134,15 +1129,12 @@ class _Chapter1MinutesState extends State<_Chapter1Minutes>
                     animation: _countController,
                     builder: (BuildContext context, Widget? _) {
                       final double curved =
-                          Curves.easeOutCubic.transform(_countController.value);
+                          Curves.easeInOutCubic.transform(_countController.value);
                       final int currentVal = (targetMinutes * curved)
                           .round()
                           .clamp(0, targetMinutes);
                       final ({String word, double scale}) milestone =
-                          _milestoneForProgress(
-                        _countController.value,
-                        targetMinutes,
-                      );
+                          _milestoneForMinutes(currentVal);
                       final bool finished = _countController.value >= 0.96;
 
                       return Column(
@@ -1629,11 +1621,13 @@ class _Chapter4CoverMatrixVideoRevealState
   static const int _targetIdx = _targetRow * _cols + _targetCol;
 
   static const List<Offset> _tourWaypoints = <Offset>[
-    Offset(0.8, 1.2),
-    Offset(3.4, 1.6),
-    Offset(1.1, 4.7),
-    Offset(3.6, 5.0),
-    Offset(1.4, 2.5),
+    Offset(0.6, 1.0),
+    Offset(3.5, 1.3),
+    Offset(1.0, 3.2),
+    Offset(3.7, 4.9),
+    Offset(1.1, 5.2),
+    Offset(3.2, 2.7),
+    Offset(1.5, 2.2),
     Offset(2.0, 3.0),
   ];
 
@@ -1648,9 +1642,9 @@ class _Chapter4CoverMatrixVideoRevealState
     _prebuiltTiles = _buildCachedTileWidgets();
     _sequenceController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 4800),
+      duration: const Duration(milliseconds: 5200),
     )..addListener(() {
-        if (!_triggeredPlayback && _sequenceController.value >= 0.72) {
+        if (!_triggeredPlayback && _sequenceController.value >= 0.66) {
           _triggeredPlayback = true;
           widget.onLockedOnTopTrack();
         }
@@ -1806,9 +1800,9 @@ class _Chapter4CoverMatrixVideoRevealState
                       .transform(((seq - 0.80) / 0.20).clamp(0.0, 1.0));
                   if (videoFadeT >= 0.99) return const SizedBox.shrink();
 
-                  final double tourT = (seq / 0.68).clamp(0.0, 1.0);
+                  final double tourT = (seq / 0.58).clamp(0.0, 1.0);
                   final double zoomT = Curves.easeInOutCubic
-                      .transform(((seq - 0.68) / 0.22).clamp(0.0, 1.0));
+                      .transform(((seq - 0.58) / 0.22).clamp(0.0, 1.0));
                   final Offset spot = _evaluateSpotlight(tourT);
 
                   // Determinar solo el índice más cercano al foco en O(35) sin ordenar

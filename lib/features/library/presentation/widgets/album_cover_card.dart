@@ -236,39 +236,42 @@ class _AlbumCoverCardState extends State<AlbumCoverCard> {
                   Positioned(
                     right: 8,
                     bottom: widget.showMixStrip ? 14 : 8,
-                    child: AnimatedSlide(
-                      duration: AppDurations.fast,
-                      curve: AppDurations.curveStandard,
-                      offset: _isHovered
-                          ? Offset.zero
-                          : const Offset(0, 0.25),
-                      child: AnimatedOpacity(
+                    child: IgnorePointer(
+                      ignoring: !_isHovered,
+                      child: AnimatedSlide(
                         duration: AppDurations.fast,
-                        opacity: _isHovered ? 1.0 : 0.0,
-                        child: Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            onTap: widget.onPlayPressed,
-                            borderRadius: BorderRadius.circular(24),
-                            child: Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: DajovColors.cyanGlowGradient,
-                                boxShadow: <BoxShadow>[
-                                  BoxShadow(
-                                    color: DajovColors.cyan
-                                        .withValues(alpha: 0.45),
-                                    blurRadius: 14,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              child: const Icon(
-                                Icons.play_arrow_rounded,
-                                color: DajovColors.petrolDark,
-                                size: 28,
+                        curve: AppDurations.curveStandard,
+                        offset: _isHovered
+                            ? Offset.zero
+                            : const Offset(0, 0.25),
+                        child: AnimatedOpacity(
+                          duration: AppDurations.fast,
+                          opacity: _isHovered ? 1.0 : 0.0,
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: widget.onPlayPressed,
+                              borderRadius: BorderRadius.circular(24),
+                              child: Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: DajovColors.cyanGlowGradient,
+                                  boxShadow: <BoxShadow>[
+                                    BoxShadow(
+                                      color: DajovColors.cyan
+                                          .withValues(alpha: 0.45),
+                                      blurRadius: 14,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                                child: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  color: DajovColors.petrolDark,
+                                  size: 28,
+                                ),
                               ),
                             ),
                           ),
