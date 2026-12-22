@@ -698,7 +698,7 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                         : Icons.volume_up_rounded,
                     title: 'Refuerzo de volumen (estilo Spotify)',
                     subtitle: isLoudnessBoost
-                        ? 'Activo (${(currentVolume * 100).round()}% + nivelador) • Toca para normal'
+                        ? 'Activo (${(currentVolume * 100).round()}% + boost nativo) • Toca para normal'
                         : 'Normal (${(currentVolume * 100).round()}%) • Toca para potenciar sonido',
                     onTap: () => unawaited(
                       ref

@@ -400,6 +400,10 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     _engineSubscriptions.add(
       engine.errorStream.listen((String error) {
         if (!ref.mounted || error.trim().isEmpty) return;
+        if (error.toLowerCase().contains('audio filter')) {
+          unawaited(engine.clearAudioFilters());
+          return;
+        }
         if (_isLoadingTrack ||
             state.isSwitchingMode ||
             _isRecoveringFromEngineError) {

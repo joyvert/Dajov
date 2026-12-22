@@ -23,27 +23,38 @@ class DajovMediaEngine with WidgetsBindingObserver {
     unawaited(_applyInitialAudioTuning());
   }
 
-  static const String _loudnessFilter =
-      'lavfi=[dynaudnorm=f=150:g=15:p=0.92:m=6.0]';
+  bool _loudnessBoostEnabled = true;
+  double _lastRequestedVolume = 1.0;
 
   Future<void> _applyInitialAudioTuning() async {
     if (kIsWeb || _player.platform is! NativePlayer) return;
     try {
       final dynamic native = _player.platform;
-      // Permite ganancia por encima del 100 % (hasta 150 %, estilo VLC).
+      // Permite ganancia por encima del 100 % (hasta 150 %, estilo VLC) sin
+      // usar filtros lavfi/dynaudnorm incompatibles con libmpv en Android.
+      await native.setProperty('af', '');
       await native.setProperty('volume-max', '150');
-      await native.setProperty('af', _loudnessFilter);
     } catch (_) {
       // Ignorar si la plataforma no soporta propiedades personalizadas.
     }
   }
 
-  Future<void> setAudioLoudnessBoost(bool enabled) async {
+  /// Limpia cualquier filtro de audio de libmpv en caso de error inesperado.
+  Future<void> clearAudioFilters() async {
     if (_isDisposed || kIsWeb || _player.platform is! NativePlayer) return;
     try {
       final dynamic native = _player.platform;
-      await native.setProperty('af', enabled ? _loudnessFilter : '');
+      await native.setProperty('af', '');
     } catch (_) {}
+  }
+
+  /// Aplica un refuerzo de ganancia nativo (sin filtros FFmpeg/lavfi) para
+  /// evitar el error "Audio filter initialized failed!" en Android/iOS/Windows.
+  Future<void> setAudioLoudnessBoost(bool enabled) async {
+    _loudnessBoostEnabled = enabled;
+    if (_isDisposed) return;
+    await clearAudioFilters();
+    await setVolume(_lastRequestedVolume);
   }
 
   final Player _player;
@@ -313,7 +324,12 @@ class DajovMediaEngine with WidgetsBindingObserver {
     errorSub = _player.stream.error.listen((String err) {
       cancelIfSuperseded();
       final String clean = err.trim();
-      if (clean.isNotEmpty && !completer.isCompleted) {
+      if (clean.isEmpty) return;
+      if (clean.toLowerCase().contains('audio filter')) {
+        unawaited(clearAudioFilters());
+        return;
+      }
+      if (!completer.isCompleted) {
         completer.completeError(StateError(clean));
       }
     });
@@ -382,9 +398,13 @@ class DajovMediaEngine with WidgetsBindingObserver {
   }
 
   Future<void> setVolume(double normalized0to125) async {
-    if (_isDisposed) return;
     final double clamped = normalized0to125.clamp(0.0, 1.25);
-    await _player.setVolume(clamped * 100.0);
+    _lastRequestedVolume = clamped;
+    if (_isDisposed) return;
+    final double effectivePercent = _loudnessBoostEnabled && !kIsWeb
+        ? (clamped * 120.0).clamp(0.0, 150.0)
+        : clamped * 100.0;
+    await _player.setVolume(effectivePercent);
   }
 
   Future<void> setLoopSingle(bool enabled) async {
