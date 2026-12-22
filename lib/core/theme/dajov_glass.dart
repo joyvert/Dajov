@@ -1,4 +1,4 @@
-﻿import 'dart:ui';
+import 'dart:ui';
 
 import 'package:dajov/core/theme/dajov_colors.dart';
 import 'package:material_ui/material_ui.dart';

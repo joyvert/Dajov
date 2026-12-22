@@ -46,6 +46,7 @@ class PlayerUiState {
     this.isSwitchingMode = false,
     this.hasActiveStream = false,
     this.isPlayingOffline = false,
+    this.crossfadeSeconds = 2,
     this.videoQualityLabel,
     this.audioBitrateKbps,
     this.errorMessage,
@@ -68,6 +69,7 @@ class PlayerUiState {
   final bool isSwitchingMode;
   final bool hasActiveStream;
   final bool isPlayingOffline;
+  final int crossfadeSeconds;
   final String? videoQualityLabel;
   final int? audioBitrateKbps;
   final String? errorMessage;
@@ -111,6 +113,7 @@ class PlayerUiState {
     bool? isSwitchingMode,
     bool? hasActiveStream,
     bool? isPlayingOffline,
+    int? crossfadeSeconds,
     String? videoQualityLabel,
     int? audioBitrateKbps,
     String? errorMessage,
@@ -135,6 +138,7 @@ class PlayerUiState {
       isSwitchingMode: isSwitchingMode ?? this.isSwitchingMode,
       hasActiveStream: hasActiveStream ?? this.hasActiveStream,
       isPlayingOffline: isPlayingOffline ?? this.isPlayingOffline,
+      crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
       videoQualityLabel: clearStreamMetadata
           ? null
           : (videoQualityLabel ?? this.videoQualityLabel),
@@ -166,6 +170,7 @@ class PlayerUiState {
         other.isSwitchingMode == isSwitchingMode &&
         other.hasActiveStream == hasActiveStream &&
         other.isPlayingOffline == isPlayingOffline &&
+        other.crossfadeSeconds == crossfadeSeconds &&
         other.videoQualityLabel == videoQualityLabel &&
         other.audioBitrateKbps == audioBitrateKbps &&
         other.errorMessage == errorMessage;
@@ -189,6 +194,7 @@ class PlayerUiState {
         isSwitchingMode,
         hasActiveStream,
         isPlayingOffline,
+        crossfadeSeconds,
         videoQualityLabel,
         audioBitrateKbps,
         errorMessage,
@@ -207,6 +213,9 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   final Set<String> _prefetchedTrackIds = <String>{};
   Timer? _webPollTimer;
   Timer? _playbackWatchdogTimer;
+  Timer? _crossfadeTimer;
+  int _crossfadeTriggeredGeneration = -1;
+  Duration? _pendingFadeInDuration;
   bool _webHandledCompleted = false;
   DateTime? _webLoadStartedAt;
 
@@ -233,6 +242,8 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       _webPollTimer = null;
       _playbackWatchdogTimer?.cancel();
       _playbackWatchdogTimer = null;
+      _crossfadeTimer?.cancel();
+      _crossfadeTimer = null;
       for (final StreamSubscription<dynamic> sub in _engineSubscriptions) {
         unawaited(sub.cancel());
       }
@@ -256,22 +267,147 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   }
 
   static const String _volumePrefKey = 'dajov_audio_volume_v1';
+  static const String _crossfadePrefKey = 'dajov_audio_crossfade_sec_v1';
 
   Future<void> _loadAudioPreferences() async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       final double savedVol =
           (prefs.getDouble(_volumePrefKey) ?? 1.0).clamp(0.0, 1.0);
+      final int savedCrossfade =
+          (prefs.getInt(_crossfadePrefKey) ?? 2).clamp(0, 4);
       if (!ref.mounted) return;
       state = state.copyWith(
         volume: savedVol,
         isMuted: savedVol == 0.0,
+        crossfadeSeconds: savedCrossfade,
       );
       final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
       if (engine != null) {
         unawaited(engine.setVolume(savedVol));
       }
     } catch (_) {}
+  }
+
+  Future<void> setCrossfadeSeconds(int seconds) async {
+    final int clamped = seconds.clamp(0, 4);
+    state = state.copyWith(crossfadeSeconds: clamped);
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_crossfadePrefKey, clamped);
+    } catch (_) {}
+  }
+
+  void _applyOutputVolume(double normalized0to1) {
+    final double clamped = normalized0to1.clamp(0.0, 1.0);
+    if (_useWebYouTube) {
+      WebYouTubeBridge.instance.setVolume(clamped);
+    }
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine != null) {
+      unawaited(engine.setVolume(clamped));
+    }
+  }
+
+  void _cancelCrossfadeAndRestoreVolume() {
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _pendingFadeInDuration = null;
+    _applyOutputVolume(state.isMuted ? 0.0 : state.volume);
+  }
+
+  void _startVolumeFade({
+    required double from,
+    required double to,
+    required Duration duration,
+    VoidCallback? onComplete,
+  }) {
+    _crossfadeTimer?.cancel();
+    if (duration <= Duration.zero) {
+      _applyOutputVolume(to);
+      onComplete?.call();
+      return;
+    }
+    const int totalSteps = 16;
+    final int stepMs =
+        (duration.inMilliseconds / totalSteps).round().clamp(16, 120);
+    int currentStep = 0;
+    _applyOutputVolume(from);
+    _crossfadeTimer = Timer.periodic(Duration(milliseconds: stepMs), (Timer t) {
+      if (!ref.mounted) {
+        t.cancel();
+        return;
+      }
+      currentStep++;
+      final double progress = (currentStep / totalSteps).clamp(0.0, 1.0);
+      final double eased = 0.5 - 0.5 * math.cos(math.pi * progress);
+      _applyOutputVolume(from + (to - from) * eased);
+      if (currentStep >= totalSteps) {
+        t.cancel();
+        if (identical(_crossfadeTimer, t)) {
+          _crossfadeTimer = null;
+        }
+        _applyOutputVolume(to);
+        onComplete?.call();
+      }
+    });
+  }
+
+  void _maybeTriggerCrossfade(Duration position, Duration duration) {
+    final int cfSec = state.crossfadeSeconds;
+    if (cfSec <= 0) return;
+    if (_crossfadeTriggeredGeneration == _loadGeneration) return;
+    if (!state.isPlaying ||
+        state.isBuffering ||
+        _isLoadingTrack ||
+        state.isSwitchingMode ||
+        !state.hasActiveStream) {
+      return;
+    }
+    if (state.repeatMode == PlaybackRepeatMode.one || state.queue.length < 2) {
+      return;
+    }
+    if (state.repeatMode == PlaybackRepeatMode.off && !state.isShuffleEnabled) {
+      final int idx = state.queue.indexWhere(
+        (DajovTrack t) => t.id == state.currentTrack.id,
+      );
+      if (idx < 0 || idx >= state.queue.length - 1) return;
+    }
+    if (duration.inSeconds < cfSec + 8) return;
+
+    final int remainingMs = duration.inMilliseconds - position.inMilliseconds;
+    final int halfFadeMs = cfSec * 500;
+    if (remainingMs <= 80 || remainingMs > halfFadeMs + 150) return;
+
+    _crossfadeTriggeredGeneration = _loadGeneration;
+    final int gen = _loadGeneration;
+    final double startVol = state.isMuted ? 0.0 : state.volume;
+
+    _startVolumeFade(
+      from: startVol,
+      to: 0.0,
+      duration: Duration(milliseconds: halfFadeMs),
+      onComplete: () {
+        if (!ref.mounted || gen != _loadGeneration) return;
+        unawaited(
+          nextTrack(fadeInDuration: Duration(milliseconds: halfFadeMs)),
+        );
+      },
+    );
+  }
+
+  void _consumePendingFadeIn() {
+    final Duration? fadeIn = _pendingFadeInDuration;
+    _pendingFadeInDuration = null;
+    if (fadeIn == null || state.isMuted) {
+      _applyOutputVolume(state.isMuted ? 0.0 : state.volume);
+      return;
+    }
+    _startVolumeFade(
+      from: 0.0,
+      to: state.volume,
+      duration: fadeIn,
+    );
   }
 
   Future<void> loadLocalFavoritesForUser(String uid) async {
@@ -358,6 +494,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
             position == Duration.zero) {
           state = state.copyWith(position: position);
         }
+        _maybeTriggerCrossfade(position, state.effectiveDuration);
       }),
     );
 
@@ -588,6 +725,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
             clearError: true,
           );
         }
+        _maybeTriggerCrossfade(nextPos, nextDur);
       },
     );
   }
@@ -678,11 +816,20 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     DajovTrack track, {
     List<DajovTrack>? queue,
     PlaybackMode? preferredMode,
+    Duration? fadeInDuration,
   }) async {
     final int generation = ++_loadGeneration;
     _recoveryAttemptsForGeneration = 0;
     _isRecoveringFromEngineError = false;
     _playbackWatchdogTimer?.cancel();
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _pendingFadeInDuration = fadeInDuration;
+    if (fadeInDuration != null) {
+      _applyOutputVolume(0.0);
+    } else {
+      _applyOutputVolume(state.isMuted ? 0.0 : state.volume);
+    }
     _isLoadingTrack = !kIsWeb;
     final List<DajovTrack> nextQueue = _resolveNextQueue(track, queue);
     final PlaybackMode targetMode = preferredMode ?? PlaybackMode.audio;
@@ -757,6 +904,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
             audioBitrateKbps: 128,
             clearError: true,
           );
+          _consumePendingFadeIn();
           if (isOnline) {
             _prefetchNextInQueue();
           }
@@ -825,7 +973,11 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       _isLoadingTrack = false;
       _webHandledCompleted = false;
       _webLoadStartedAt = DateTime.now();
-      WebYouTubeBridge.instance.setVolume(state.isMuted ? 0.0 : state.volume);
+      WebYouTubeBridge.instance.setVolume(
+        _pendingFadeInDuration != null
+            ? 0.0
+            : (state.isMuted ? 0.0 : state.volume),
+      );
       WebYouTubeBridge.instance.loadVideo(
         videoId: playableTrack.videoId!,
         startSeconds: 0,
@@ -839,6 +991,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         audioBitrateKbps: 256,
         clearError: true,
       );
+      _consumePendingFadeIn();
       _armPlaybackWatchdog(generation, allowStreamRecovery: false);
       return;
     }
@@ -907,6 +1060,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         audioBitrateKbps: streams.audioBitrateKbps,
         clearError: true,
       );
+      _consumePendingFadeIn();
       _armPlaybackWatchdog(generation, allowStreamRecovery: true);
       _prefetchNextInQueue();
     } catch (error) {
@@ -946,6 +1100,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         hasActiveStream: false,
         errorMessage: 'No se pudo cargar el stream de "${track.title}".',
       );
+      _cancelCrossfadeAndRestoreVolume();
     }
   }
 
@@ -1251,6 +1406,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   }
 
   void seekTo(Duration position) {
+    _cancelCrossfadeAndRestoreVolume();
     final int maxMs = state.effectiveDuration.inMilliseconds;
     final int clampedMs =
         maxMs > 0 ? position.inMilliseconds.clamp(0, maxMs) : 0;
@@ -1281,7 +1437,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     seekTo(Duration(milliseconds: targetMs));
   }
 
-  Future<void> nextTrack() async {
+  Future<void> nextTrack({Duration? fadeInDuration}) async {
     if (state.queue.isEmpty) return;
     final int currentIndex = state.queue.indexWhere(
       (DajovTrack t) => t.id == state.currentTrack.id,
@@ -1299,7 +1455,10 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
           currentIndex < 0 ? 0 : (currentIndex + 1) % state.queue.length;
     }
 
-    await selectTrack(state.queue[nextIndex]);
+    await selectTrack(
+      state.queue[nextIndex],
+      fadeInDuration: fadeInDuration,
+    );
   }
 
   Future<void> previousTrack() async {
@@ -1317,6 +1476,9 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   }
 
   void setVolume(double value) {
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _pendingFadeInDuration = null;
     final double clamped = value.clamp(0.0, 1.0);
     state = state.copyWith(
       volume: clamped,
@@ -1337,6 +1499,9 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   }
 
   void toggleMute() {
+    _crossfadeTimer?.cancel();
+    _crossfadeTimer = null;
+    _pendingFadeInDuration = null;
     final bool nextMuted = !state.isMuted;
     state = state.copyWith(isMuted: nextMuted);
     if (_useWebYouTube) {

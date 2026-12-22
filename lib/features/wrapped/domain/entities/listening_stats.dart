@@ -1,9 +1,10 @@
 import 'package:flutter/foundation.dart';
 
-/// Mientras esté en `true`, mantiene visible Dajov Wrapped para pruebas y
-/// mejoras de diseño. Al pasarlo a `false`, solo aparecerá automáticamente del
-/// 10 al 31 de diciembre de cada año.
-const bool kForceWrappedVisibleForTesting = true;
+/// Mientras esté en `true`, fuerza la visibilidad de Dajov Wrapped fuera de
+/// temporada. En `false`, aparece automáticamente del 10 al 31 de diciembre
+/// de cada año y se oculta el 1 de enero, mientras sigue recopilando datos
+/// todo el año en segundo plano.
+const bool kForceWrappedVisibleForTesting = false;
 
 bool isDajovWrappedSeasonActive([DateTime? now]) {
   if (kForceWrappedVisibleForTesting) return true;

@@ -434,6 +434,9 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
           .select((Map<String, TrackDedication> map) => map.length),
     );
     final DajovThemePreset activeTheme = ref.watch(appThemeProvider);
+    final int crossfadeSeconds = ref.watch(
+      playerUiProvider.select((PlayerUiState s) => s.crossfadeSeconds),
+    );
     final ListeningStats wrappedStats = ref.watch(listeningStatsProvider);
     final AppUpdateState updateState = ref.watch(appUpdateProvider);
 
@@ -701,6 +704,49 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                     ),
                   ),
                   onTap: () => unawaited(_openThemeColorPicker(activeTheme)),
+                ),
+                const SizedBox(height: 8),
+                _AccountOptionTile(
+                  icon: Icons.graphic_eq_rounded,
+                  title: 'Crossfade suave',
+                  subtitle: crossfadeSeconds == 0
+                      ? 'Desactivado • Toca para activar (1–4 s)'
+                      : 'Activo: $crossfadeSeconds s entre canciones • Toca para ajustar',
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: crossfadeSeconds > 0
+                          ? DajovColors.cyan.withValues(alpha: 0.2)
+                          : DajovColors.textPrimary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: crossfadeSeconds > 0
+                            ? DajovColors.cyan.withValues(alpha: 0.5)
+                            : DajovColors.hairlineBorder,
+                      ),
+                    ),
+                    child: Text(
+                      crossfadeSeconds == 0 ? 'Off' : '${crossfadeSeconds}s',
+                      style: TextStyle(
+                        color: crossfadeSeconds > 0
+                            ? DajovColors.cyanBright
+                            : DajovColors.textSecondary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  onTap: () {
+                    final int next = (crossfadeSeconds + 1) % 5;
+                    unawaited(
+                      ref
+                          .read(playerUiProvider.notifier)
+                          .setCrossfadeSeconds(next),
+                    );
+                  },
                 ),
                 const SizedBox(height: 8),
                 _AccountOptionTile(
