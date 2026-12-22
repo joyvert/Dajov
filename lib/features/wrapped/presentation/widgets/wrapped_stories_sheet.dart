@@ -3,14 +3,20 @@ import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dajov/core/theme/dajov_colors.dart';
+import 'package:dajov/features/home/presentation/providers/home_recommendations_provider.dart';
+import 'package:dajov/features/library/domain/entities/dajov_album.dart';
+import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
+import 'package:dajov/features/player/presentation/providers/player_engine_providers.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/share_cards/data/services/share_card_exporter.dart';
 import 'package:dajov/features/wrapped/domain/entities/listening_stats.dart';
 import 'package:dajov/features/wrapped/presentation/providers/listening_stats_provider.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 
 Future<void> showDajovWrappedSheet(
   BuildContext context, {
@@ -52,16 +58,17 @@ class _DajovWrappedStoriesSheetState
   bool _useDemo = false;
   bool _isExporting = false;
   bool _hideChromeForCapture = false;
+  bool _chapter4VideoActive = false;
 
   static const List<int> _chapterSeconds = <int>[
     7, // 0: Intro ondas + globo
-    8, // 1: Minutos escuchados
+    9, // 1: Minutos escuchados con palabras ascendentes
     9, // 2: Top géneros interactivos
     8, // 3: Química musical (corazón 3D iridiscente)
-    7, // 4: Canción #1 matriz
+    15, // 4: Matriz de portadas -> zoom #1 -> video clip de fondo
     9, // 5: Lista Top 5 canciones
     8, // 6: Pila de álbumes 2026
-    16, // 7: Sobre holográfico + tarjetas 3D de artistas
+    20, // 7: Sobre sellado realista deslizable + tarjetas 3D
     14, // 8: Gran final «Uf, qué año»
   ];
 
@@ -85,7 +92,7 @@ class _DajovWrappedStoriesSheetState
             mounted &&
             _currentChapter < _chapterCount - 1 &&
             _currentChapter != 7) {
-          // El capítulo 7 (sobre de tarjetas 3D) deja explorar sin saltar brusco
+          // El capítulo 7 (sobre sellado deslizable) espera a que el usuario lo abra
           _goToChapter(_currentChapter + 1);
         }
       });
@@ -103,13 +110,22 @@ class _DajovWrappedStoriesSheetState
   void _startTimerForChapter(int index) {
     final int secs = _chapterSeconds[index.clamp(0, _chapterCount - 1)];
     _chapterTimer.duration = Duration(seconds: secs);
-    _chapterTimer.forward(from: 0);
+    if (index == 7) {
+      // Pausado en el sobre sellado para que el usuario deslice con calma
+      _chapterTimer.stop();
+      _chapterTimer.value = 0.0;
+    } else {
+      _chapterTimer.forward(from: 0);
+    }
   }
 
   void _goToChapter(int index) {
     final int target = index.clamp(0, _chapterCount - 1);
     if (target == _currentChapter) return;
-    setState(() => _currentChapter = target);
+    setState(() {
+      _currentChapter = target;
+      if (target != 4) _chapter4VideoActive = false;
+    });
     _startTimerForChapter(target);
     unawaited(
       _verticalController.animateToPage(
@@ -139,15 +155,76 @@ class _DajovWrappedStoriesSheetState
     }).toList(growable: false);
   }
 
-  void _playWrappedTrackAt(ListeningStats stats, int index) {
+  void _playWrappedTrackAt(
+    ListeningStats stats,
+    int index, {
+    PlaybackMode? preferredMode,
+  }) {
     final List<DajovTrack> queue = _buildTracksFromStats(stats);
     if (queue.isEmpty) return;
     final int safeIndex = index.clamp(0, queue.length - 1);
     unawaited(
-      ref
-          .read(playerUiProvider.notifier)
-          .selectTrack(queue[safeIndex], queue: queue),
+      ref.read(playerUiProvider.notifier).selectTrack(
+            queue[safeIndex],
+            queue: queue,
+            preferredMode: preferredMode,
+          ),
     );
+  }
+
+  List<String> _collectMatrixArtworks(ListeningStats stats) {
+    final Set<String> urls = <String>{};
+    for (final WrappedTrackStat t in stats.topTracks) {
+      if (t.artworkUrl.trim().isNotEmpty) urls.add(t.artworkUrl.trim());
+    }
+    try {
+      final AlbumsState albums = ref.read(albumsProvider);
+      for (final DajovAlbum a in albums.allAlbums) {
+        for (final DajovTrack t in a.tracks) {
+          final String? u = t.artworkUrl;
+          if (u != null && u.trim().isNotEmpty) urls.add(u.trim());
+        }
+      }
+      final HomeRecommendationsState recs =
+          ref.read(homeRecommendationsProvider);
+      for (final DajovTrack t in recs.tracks) {
+        final String? u = t.artworkUrl;
+        if (u != null && u.trim().isNotEmpty) urls.add(u.trim());
+      }
+    } catch (_) {}
+
+    // Portadas HD de respaldo para garantizar una matriz visual rica de 35 celdas
+    const List<String> fallbackArt = <String>[
+      'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+      'https://i.ytimg.com/vi/_ovdm2yX4MA/hqdefault.jpg',
+      'https://i.ytimg.com/vi/H5v3kku4y6Q/hqdefault.jpg',
+      'https://i.ytimg.com/vi/Cr8K88UcO0s/hqdefault.jpg',
+      'https://i.ytimg.com/vi/a5uQMwRMHcs/hqdefault.jpg',
+      'https://i.ytimg.com/vi/XXYlFuWEuKI/hqdefault.jpg',
+      'https://i.ytimg.com/vi/kTJczUoc26U/hqdefault.jpg',
+      'https://i.ytimg.com/vi/TUVcZfQe-Kw/hqdefault.jpg',
+      'https://i.ytimg.com/vi/fHI8X4OXluQ/hqdefault.jpg',
+      'https://i.ytimg.com/vi/UceaB4D0jpo/hqdefault.jpg',
+      'https://i.ytimg.com/vi/JGwWNGJdvx8/hqdefault.jpg',
+      'https://i.ytimg.com/vi/DyDfgMOUjCI/hqdefault.jpg',
+      'https://i.ytimg.com/vi/09R8_2nJtjg/hqdefault.jpg',
+      'https://i.ytimg.com/vi/SlPhMPnQ58k/hqdefault.jpg',
+      'https://i.ytimg.com/vi/60ItHLz5WEA/hqdefault.jpg',
+      'https://i.ytimg.com/vi/hT_nvWreIhg/hqdefault.jpg',
+      'https://i.ytimg.com/vi/OPf0YbXqDm0/hqdefault.jpg',
+      'https://i.ytimg.com/vi/bpOSxM0rNPM/hqdefault.jpg',
+      'https://i.ytimg.com/vi/34Na4j8AVgA/hqdefault.jpg',
+      'https://i.ytimg.com/vi/fJ9rUzIMcZQ/hqdefault.jpg',
+      'https://i.ytimg.com/vi/pRpeEdMmmQ0/hqdefault.jpg',
+      'https://i.ytimg.com/vi/QcIy9NiNbmo/hqdefault.jpg',
+      'https://i.ytimg.com/vi/2Vv-BfVoq4g/hqdefault.jpg',
+      'https://i.ytimg.com/vi/e-ORhEE9VVg/hqdefault.jpg',
+    ];
+    for (final String f in fallbackArt) {
+      if (urls.length >= 35) break;
+      urls.add(f);
+    }
+    return urls.toList(growable: false);
   }
 
   Future<void> _shareCurrentStory(ListeningStats stats) async {
@@ -208,6 +285,7 @@ class _DajovWrappedStoriesSheetState
       _currentChapter == 1 ||
       _currentChapter == 2 ||
       _currentChapter == 3 ||
+      _currentChapter == 4 ||
       _currentChapter == 5 ||
       _currentChapter == 6 ||
       _currentChapter == 7 ||
@@ -223,6 +301,7 @@ class _DajovWrappedStoriesSheetState
     );
     final String firstName = _resolveFirstName(rawUserName);
     final PlayerUiState playerState = ref.watch(playerUiProvider);
+    final VideoController? videoController = ref.watch(videoControllerProvider);
 
     final Size screen = MediaQuery.sizeOf(context);
     final bool isDesktop = screen.width >= 760;
@@ -236,38 +315,49 @@ class _DajovWrappedStoriesSheetState
             ? '${pillTrack.title} • ${pillTrack.artist}'
             : 'Dajov Wrapped ${stats.year}');
 
+    final bool transparentForWebVideo =
+        kIsWeb && _currentChapter == 4 && _chapter4VideoActive;
+
     final Widget viewport = ClipRRect(
       borderRadius: BorderRadius.circular(isDesktop ? 28 : 0),
       child: RepaintBoundary(
         key: _storyCaptureKey,
         child: DecoratedBox(
-          decoration: const BoxDecoration(color: Color(0xFF0A0A0D)),
+          decoration: BoxDecoration(
+            color: transparentForWebVideo
+                ? Colors.transparent
+                : const Color(0xFF0A0A0D),
+          ),
           child: Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              // Fondo de ondas sonoras cromáticas iridiscentes estilo Spotify Wrapped
-              AnimatedBuilder(
-                animation: _waveController,
-                builder: (BuildContext context, Widget? _) {
-                  return CustomPaint(
-                    painter: _ChromaticWaveBackgroundPainter(
-                      progress: _waveController.value,
-                      chapter: _currentChapter,
-                      primary: DajovColors.cyan,
-                      bright: DajovColors.cyanBright,
-                      deep: DajovColors.cyanDeep,
-                    ),
-                  );
-                },
-              ),
+              // Fondo de ondas sonoras cromáticas iridiscentes (oculto cuando el video de fondo toma el escenario)
+              if (!(_currentChapter == 4 && _chapter4VideoActive))
+                AnimatedBuilder(
+                  animation: _waveController,
+                  builder: (BuildContext context, Widget? _) {
+                    return CustomPaint(
+                      painter: _ChromaticWaveBackgroundPainter(
+                        progress: _waveController.value,
+                        chapter: _currentChapter,
+                        primary: DajovColors.cyan,
+                        bright: DajovColors.cyanBright,
+                        deep: DajovColors.cyanDeep,
+                      ),
+                    );
+                  },
+                ),
 
-              // Recorrido vertical fluido por capítulos (deslizar arriba/abajo)
+              // Recorrido vertical fluido por capítulos
               PageView(
                 controller: _verticalController,
                 scrollDirection: Axis.vertical,
                 physics: const BouncingScrollPhysics(),
                 onPageChanged: (int page) {
-                  setState(() => _currentChapter = page);
+                  setState(() {
+                    _currentChapter = page;
+                    if (page != 4) _chapter4VideoActive = false;
+                  });
                   _startTimerForChapter(page);
                 },
                 children: <Widget>[
@@ -286,9 +376,21 @@ class _DajovWrappedStoriesSheetState
                     stats: stats,
                     waveProgress: _waveController,
                   ),
-                  _Chapter4TopSongReveal(
+                  _Chapter4CoverMatrixVideoReveal(
                     stats: stats,
-                    onPlayTop: () => _playWrappedTrackAt(stats, 0),
+                    artworkPool: _collectMatrixArtworks(stats),
+                    videoController: videoController,
+                    playerState: playerState,
+                    onLockedOnTopTrack: () {
+                      if (mounted && _currentChapter == 4) {
+                        setState(() => _chapter4VideoActive = true);
+                      }
+                      _playWrappedTrackAt(
+                        stats,
+                        0,
+                        preferredMode: PlaybackMode.video,
+                      );
+                    },
                   ),
                   _Chapter5TopSongsList(
                     stats: stats,
@@ -297,6 +399,7 @@ class _DajovWrappedStoriesSheetState
                   _Chapter6AlbumsStack(stats: stats),
                   _Chapter7HolographicArtistPack(
                     stats: stats,
+                    shimmerAnimation: _waveController,
                     onPauseAutoAdvance: () => _chapterTimer.stop(),
                   ),
                   _Chapter8Finale(
@@ -307,7 +410,7 @@ class _DajovWrappedStoriesSheetState
                 ],
               ),
 
-              // Barra superior (← | cápsula musical / logo | 🔊 + Demo/Real)
+              // Barra superior (← | cápsula musical | 🔊 + Demo/Real)
               if (!_hideChromeForCapture)
                 SafeArea(
                   bottom: false,
@@ -341,7 +444,7 @@ class _DajovWrappedStoriesSheetState
                                     ),
                                     decoration: BoxDecoration(
                                       color:
-                                          Colors.black.withValues(alpha: 0.54),
+                                          Colors.black.withValues(alpha: 0.56),
                                       borderRadius: BorderRadius.circular(20),
                                       border: Border.all(
                                         color: Colors.white
@@ -401,7 +504,7 @@ class _DajovWrappedStoriesSheetState
                                   ),
                                   decoration: BoxDecoration(
                                     color:
-                                        Colors.black.withValues(alpha: 0.48),
+                                        Colors.black.withValues(alpha: 0.50),
                                     borderRadius: BorderRadius.circular(12),
                                     border: Border.all(
                                       color: DajovColors.cyan
@@ -410,8 +513,8 @@ class _DajovWrappedStoriesSheetState
                                   ),
                                   child: Text(
                                     _useDemo
-                                        ? 'MUESTRA DEMO • ${ _currentChapter + 1 }/$_chapterCount'
-                                        : 'WRAPPED ${stats.year} • ${ _currentChapter + 1 }/$_chapterCount',
+                                        ? 'MUESTRA DEMO • ${_currentChapter + 1}/$_chapterCount'
+                                        : 'WRAPPED ${stats.year} • ${_currentChapter + 1}/$_chapterCount',
                                     style: TextStyle(
                                       color: DajovColors.cyanBright,
                                       fontSize: 9.8,
@@ -476,7 +579,7 @@ class _DajovWrappedStoriesSheetState
                                     'Siguiente',
                                     style: TextStyle(
                                       color:
-                                          Colors.white.withValues(alpha: 0.82),
+                                          Colors.white.withValues(alpha: 0.84),
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w700,
                                     ),
@@ -531,7 +634,6 @@ class _DajovWrappedStoriesSheetState
                           ],
                         ),
                         const SizedBox(height: 10),
-                        // Barra blanca minimalista inferior estilo Spotify Wrapped
                         AnimatedBuilder(
                           animation: _chapterTimer,
                           builder: (BuildContext context, Widget? _) {
@@ -603,9 +705,9 @@ class _CircleChromeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.black.withValues(alpha: 0.50),
+      color: Colors.black.withValues(alpha: 0.52),
       shape: CircleBorder(
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
       ),
       child: InkWell(
         customBorder: const CircleBorder(),
@@ -665,7 +767,7 @@ class _AnimatedMiniEqualizer extends StatelessWidget {
 }
 
 /// Pintor de ondas sonoras concéntricas iridiscentes (arriba y abajo) con
-/// centro negro profundo, replicando la estética cromática del recorrido Wrapped.
+/// centro negro profundo.
 class _ChromaticWaveBackgroundPainter extends CustomPainter {
   const _ChromaticWaveBackgroundPainter({
     required this.progress,
@@ -697,11 +799,10 @@ class _ChromaticWaveBackgroundPainter extends CustomPainter {
 
     final double phase = progress * math.pi * 2.0;
     final Color prismA = _shiftHue(primary, 0, satBoost: 0.15);
-    final Color prismB = _shiftHue(bright, 68, satBoost: 0.18); // lima/cian
-    final Color prismC = _shiftHue(primary, -58, satBoost: 0.18); // violeta/coral
+    final Color prismB = _shiftHue(bright, 68, satBoost: 0.18);
+    final Color prismC = _shiftHue(primary, -58, satBoost: 0.18);
 
     if (chapter == 7) {
-      // Fondo espacial violeta/estelar para el sobre y las tarjetas de artista top
       final Paint nebula = Paint()
         ..shader = RadialGradient(
           center: const Alignment(0.0, -0.2),
@@ -716,7 +817,6 @@ class _ChromaticWaveBackgroundPainter extends CustomPainter {
       return;
     }
 
-    // Ondas concéntricas iridiscentes desde el borde superior e inferior
     final int ringCount = (chapter == 0 || chapter == 8) ? 5 : 4;
     final Offset topOrigin = Offset(
       size.width * (0.5 + 0.12 * math.sin(phase + chapter)),
@@ -748,7 +848,6 @@ class _ChromaticWaveBackgroundPainter extends CustomPainter {
       c3: prismB,
     );
 
-    // Viñeta negra central suave para que la tipografía siempre sea nítida
     final Paint centerVignette = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
@@ -780,7 +879,6 @@ class _ChromaticWaveBackgroundPainter extends CustomPainter {
       final double fade = math.sin(t * math.pi).clamp(0.0, 1.0);
       final double stroke = 20.0 + 18.0 * (1.0 - t);
 
-      // Tres capas ligeramente desplazadas (efecto prisma cromático)
       final List<(Color, double)> layers = <(Color, double)>[
         (c3, -7.0),
         (c2, 7.0),
@@ -813,7 +911,7 @@ class _ChromaticWaveBackgroundPainter extends CustomPainter {
 }
 
 // ============================================================================
-// CAPÍTULO 0: INTRO («Prepárate, <Nombre>» -> Globo & Collage)
+// CAPÍTULO 0: INTRO («Prepárate, <Nombre>» -> Globo Wrapped)
 // ============================================================================
 class _Chapter0Intro extends StatefulWidget {
   const _Chapter0Intro({
@@ -873,8 +971,8 @@ class _Chapter0IntroState extends State<_Chapter0Intro> {
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     Container(
-                      width: 176,
-                      height: 176,
+                      width: 180,
+                      height: 180,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: RadialGradient(
@@ -932,7 +1030,8 @@ class _Chapter0IntroState extends State<_Chapter0Intro> {
 }
 
 // ============================================================================
-// CAPÍTULO 1: MINUTOS ESCUCHADOS («Escuchaste mucho este año» -> 16,881)
+// CAPÍTULO 1: MINUTOS ESCUCHADOS CON PALABRAS DINÁMICAS ASCENDENTES
+// (Bien -> Bueno -> Muy bueno -> Genial -> Excelente -> Increíble -> ¡Estupendo!)
 // ============================================================================
 class _Chapter1Minutes extends StatefulWidget {
   const _Chapter1Minutes({required this.stats});
@@ -942,21 +1041,30 @@ class _Chapter1Minutes extends StatefulWidget {
   State<_Chapter1Minutes> createState() => _Chapter1MinutesState();
 }
 
-class _Chapter1MinutesState extends State<_Chapter1Minutes> {
+class _Chapter1MinutesState extends State<_Chapter1Minutes>
+    with SingleTickerProviderStateMixin {
   bool _showCounter = false;
-  Timer? _timer;
+  Timer? _leadTimer;
+  late final AnimationController _countController;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer(const Duration(milliseconds: 1700), () {
-      if (mounted) setState(() => _showCounter = true);
+    _countController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 3400),
+    );
+    _leadTimer = Timer(const Duration(milliseconds: 1450), () {
+      if (!mounted) return;
+      setState(() => _showCounter = true);
+      unawaited(_countController.forward());
     });
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _leadTimer?.cancel();
+    _countController.dispose();
     super.dispose();
   }
 
@@ -970,6 +1078,22 @@ class _Chapter1MinutesState extends State<_Chapter1Minutes> {
     return out.toString();
   }
 
+  static ({String word, double scale}) _milestoneForProgress(
+    double t,
+    int targetMinutes,
+  ) {
+    if (t < 0.14) return (word: 'Bien', scale: 0.96);
+    if (t < 0.28) return (word: 'Bueno', scale: 1.00);
+    if (t < 0.44) return (word: 'Muy bueno', scale: 1.04);
+    if (t < 0.60) return (word: 'Genial', scale: 1.08);
+    if (t < 0.76) return (word: 'Excelente', scale: 1.13);
+    if (t < 0.90) return (word: 'Increíble', scale: 1.18);
+    if (targetMinutes >= 20000) {
+      return (word: '¡Legendario!', scale: 1.24);
+    }
+    return (word: '¡Estupendo!', scale: 1.22);
+  }
+
   @override
   Widget build(BuildContext context) {
     final int targetMinutes = math.max(1, widget.stats.totalMinutes);
@@ -977,7 +1101,7 @@ class _Chapter1MinutesState extends State<_Chapter1Minutes> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 28),
         child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 550),
+          duration: const Duration(milliseconds: 500),
           child: !_showCounter
               ? Column(
                   key: const ValueKey<String>('lead'),
@@ -1003,28 +1127,70 @@ class _Chapter1MinutesState extends State<_Chapter1Minutes> {
                     ),
                   ],
                 )
-              : Column(
+              : AnimatedBuilder(
                   key: const ValueKey<String>('counter'),
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      'Estupendo',
-                      style: TextStyle(
-                        color: DajovColors.cyanBright,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TweenAnimationBuilder<int>(
-                      tween: IntTween(begin: 0, end: targetMinutes),
-                      duration: const Duration(milliseconds: 1600),
-                      curve: Curves.easeOutQuart,
-                      builder: (BuildContext context, int val, Widget? _) {
-                        return FittedBox(
+                  animation: _countController,
+                  builder: (BuildContext context, Widget? _) {
+                    final double curved =
+                        Curves.easeOutCubic.transform(_countController.value);
+                    final int currentVal =
+                        (targetMinutes * curved).round().clamp(0, targetMinutes);
+                    final ({String word, double scale}) milestone =
+                        _milestoneForProgress(
+                      _countController.value,
+                      targetMinutes,
+                    );
+                    final bool finished = _countController.value >= 0.96;
+
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        SizedBox(
+                          height: 36,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 240),
+                            switchInCurve: Curves.easeOutBack,
+                            switchOutCurve: Curves.easeIn,
+                            transitionBuilder:
+                                (Widget child, Animation<double> anim) {
+                              return FadeTransition(
+                                opacity: anim,
+                                child: SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: const Offset(0, 0.45),
+                                    end: Offset.zero,
+                                  ).animate(anim),
+                                  child: ScaleTransition(
+                                    scale: Tween<double>(begin: 0.82, end: 1.0)
+                                        .animate(anim),
+                                    child: child,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: Text(
+                              milestone.word,
+                              key: ValueKey<String>(milestone.word),
+                              style: TextStyle(
+                                color: finished
+                                    ? DajovColors.cyanBright
+                                    : Color.lerp(
+                                        Colors.white,
+                                        DajovColors.cyanBright,
+                                        _countController.value,
+                                      ),
+                                fontSize: 17 * milestone.scale,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            _formatThousands(val),
+                            _formatThousands(currentVal),
                             style: TextStyle(
                               color: DajovColors.cyanBright,
                               fontSize: 78,
@@ -1033,36 +1199,41 @@ class _Chapter1MinutesState extends State<_Chapter1Minutes> {
                               height: 1.0,
                               shadows: <Shadow>[
                                 Shadow(
-                                  color:
-                                      DajovColors.cyan.withValues(alpha: 0.55),
+                                  color: DajovColors.cyan.withValues(
+                                    alpha: 0.35 + 0.35 * _countController.value,
+                                  ),
                                   blurRadius: 28,
                                 ),
                               ],
                             ),
                           ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'minutos escuchados',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'Sumaste ${widget.stats.totalPlays} reproducciones con ${widget.stats.uniqueArtistsCount} artistas distintos en Dajov HD.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.74),
-                        fontSize: 12.8,
-                        height: 1.38,
-                      ),
-                    ),
-                  ],
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'minutos escuchados',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        AnimatedOpacity(
+                          opacity: finished ? 1.0 : 0.0,
+                          duration: const Duration(milliseconds: 450),
+                          child: Text(
+                            'Sumaste ${widget.stats.totalPlays} reproducciones con ${widget.stats.uniqueArtistsCount} artistas distintos en Dajov HD.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.76),
+                              fontSize: 12.8,
+                              height: 1.38,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
         ),
       ),
@@ -1071,7 +1242,7 @@ class _Chapter1MinutesState extends State<_Chapter1Minutes> {
 }
 
 // ============================================================================
-// CAPÍTULO 2: TUS TOP GÉNEROS (Lista interactiva estilo Spotify Wrapped)
+// CAPÍTULO 2: TUS TOP GÉNEROS (Lista interactiva)
 // ============================================================================
 class _Chapter2TopGenres extends StatefulWidget {
   const _Chapter2TopGenres({
@@ -1364,7 +1535,6 @@ class _IridescentHeart3DPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Capas inferiores 3D metálicas extruidas (como la caja corazón del video 045.2s)
     final HSLColor hsl = HSLColor.fromColor(primary);
     final Color prismLime =
         hsl.withHue((hsl.hue + 85) % 360).withSaturation(0.9).toColor();
@@ -1421,138 +1591,399 @@ class _IridescentHeart3DPainter extends CustomPainter {
 }
 
 // ============================================================================
-// CAPÍTULO 4: CANCIÓN N.º 1 SOBRE MATRIZ DE MOSAICOS (065.2s)
+// CAPÍTULO 4: MATRIZ DE PORTADAS CON RECORRIDO LUPA -> ZOOM A TU #1 -> VIDEO DE FONDO
 // ============================================================================
-class _Chapter4TopSongReveal extends StatelessWidget {
-  const _Chapter4TopSongReveal({
+class _Chapter4CoverMatrixVideoReveal extends StatefulWidget {
+  const _Chapter4CoverMatrixVideoReveal({
     required this.stats,
-    required this.onPlayTop,
+    required this.artworkPool,
+    required this.videoController,
+    required this.playerState,
+    required this.onLockedOnTopTrack,
   });
 
   final ListeningStats stats;
-  final VoidCallback onPlayTop;
+  final List<String> artworkPool;
+  final VideoController? videoController;
+  final PlayerUiState playerState;
+  final VoidCallback onLockedOnTopTrack;
+
+  @override
+  State<_Chapter4CoverMatrixVideoReveal> createState() =>
+      _Chapter4CoverMatrixVideoRevealState();
+}
+
+class _Chapter4CoverMatrixVideoRevealState
+    extends State<_Chapter4CoverMatrixVideoReveal>
+    with TickerProviderStateMixin {
+  static const int _cols = 5;
+  static const int _rows = 7;
+  static const int _targetCol = 2;
+  static const int _targetRow = 3;
+
+  // Recorrido fluido de la lupa/foco por varias portadas hasta caer en (2, 3)
+  static const List<Offset> _tourWaypoints = <Offset>[
+    Offset(0.8, 1.2),
+    Offset(3.4, 1.6),
+    Offset(1.1, 4.7),
+    Offset(3.6, 5.0),
+    Offset(1.4, 2.5),
+    Offset(2.0, 3.0), // Destino final: Tu Canción #1
+  ];
+
+  late final AnimationController _sequenceController;
+  late final AnimationController _kenBurnsController;
+  bool _triggeredPlayback = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _sequenceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 4900),
+    )..addListener(() {
+        if (!_triggeredPlayback && _sequenceController.value >= 0.72) {
+          _triggeredPlayback = true;
+          widget.onLockedOnTopTrack();
+        }
+      });
+    _kenBurnsController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 12),
+    )..repeat(reverse: true);
+    unawaited(_sequenceController.forward());
+  }
+
+  @override
+  void dispose() {
+    _sequenceController.dispose();
+    _kenBurnsController.dispose();
+    super.dispose();
+  }
+
+  Offset _evaluateSpotlight(double tourT) {
+    final double clamped = tourT.clamp(0.0, 1.0);
+    final int segments = _tourWaypoints.length - 1;
+    final double scaled = clamped * segments;
+    final int idx = scaled.floor().clamp(0, segments - 1);
+    final double localT = Curves.easeInOutCubic.transform(scaled - idx);
+    return Offset.lerp(_tourWaypoints[idx], _tourWaypoints[idx + 1], localT)!;
+  }
 
   @override
   Widget build(BuildContext context) {
     final WrappedTrackStat? top =
-        stats.topTracks.isNotEmpty ? stats.topTracks.first : null;
+        widget.stats.topTracks.isNotEmpty ? widget.stats.topTracks.first : null;
     if (top == null) return const SizedBox.shrink();
 
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        // Matriz sutil de cuadritos en segundo plano (como el segundo 065.2s)
-        IgnorePointer(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 110),
-            child: GridView.builder(
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 5,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 16,
-              ),
-              itemCount: 30,
-              itemBuilder: (BuildContext context, int i) {
-                return DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(
-                      alpha: (i % 3 == 0) ? 0.06 : 0.025,
-                    ),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-        Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  'N.º 1',
-                  style: TextStyle(
-                    color: DajovColors.cyanBright,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 1.5,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                TweenAnimationBuilder<double>(
-                  tween: Tween<double>(begin: 0.72, end: 1.0),
-                  duration: const Duration(milliseconds: 700),
-                  curve: Curves.easeOutBack,
-                  builder: (BuildContext context, double scale, Widget? child) {
-                    return Transform.scale(scale: scale, child: child);
-                  },
-                  child: GestureDetector(
-                    onTap: onPlayTop,
-                    child: Container(
-                      width: 214,
-                      height: 214,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: DajovColors.cyan.withValues(alpha: 0.42),
-                            blurRadius: 42,
-                            offset: const Offset(0, 14),
+    final List<String> pool = widget.artworkPool.isNotEmpty
+        ? widget.artworkPool
+        : <String>[top.artworkUrl];
+
+    return AnimatedBuilder(
+      animation: Listenable.merge(<Listenable>[
+        _sequenceController,
+        _kenBurnsController,
+      ]),
+      builder: (BuildContext context, Widget? _) {
+        final double seq = _sequenceController.value;
+        // 0.00 -> 0.68: Recorrido lupa por portadas
+        // 0.68 -> 0.88: Zoom dramático hacia tu #1
+        // 0.88 -> 1.00: Revelación de video clip en vivo de fondo
+        final double tourT = (seq / 0.68).clamp(0.0, 1.0);
+        final double zoomT =
+            Curves.easeInOutCubic.transform(((seq - 0.68) / 0.22).clamp(0.0, 1.0));
+        final double videoFadeT =
+            Curves.easeOut.transform(((seq - 0.80) / 0.20).clamp(0.0, 1.0));
+        final Offset spot = _evaluateSpotlight(tourT);
+
+        final bool hasLiveNativeVideo = !kIsWeb &&
+            widget.videoController != null &&
+            widget.playerState.hasActiveStream &&
+            widget.playerState.mode == PlaybackMode.video;
+
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            // Capa de video corto / fondo en movimiento que aparece al acercarse a tu canción #1
+            if (videoFadeT > 0.01)
+              Opacity(
+                opacity: videoFadeT,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    // Respaldo cinematográfico animado (Ken-Burns) mientras el video termina de cargar el primer frame
+                    if (!kIsWeb)
+                      Transform.scale(
+                        scale: 1.12 + 0.14 * _kenBurnsController.value,
+                        child: Transform.translate(
+                          offset: Offset(
+                            (_kenBurnsController.value - 0.5) * 26,
+                            (_kenBurnsController.value - 0.5) * -18,
                           ),
-                        ],
+                          child: _WrappedSquareArt(url: top.artworkUrl),
+                        ),
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: _WrappedSquareArt(url: top.artworkUrl),
+                    // Video oficial en vivo a pantalla completa reutilizando el Texture ID sin contención
+                    if (hasLiveNativeVideo)
+                      _WrappedLiveVideoSurface(
+                        controller: widget.videoController!,
+                      ),
+                    // Degradado sutil arriba y abajo para legibilidad editorial
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: <Color>[
+                            Colors.black.withValues(alpha: 0.55),
+                            Colors.black.withValues(alpha: 0.16),
+                            Colors.black.withValues(alpha: 0.28),
+                            Colors.black.withValues(alpha: 0.86),
+                          ],
+                          stops: const <double>[0.0, 0.28, 0.62, 1.0],
+                        ),
                       ),
                     ),
+                  ],
+                ),
+              ),
+
+            // Matriz 5x7 de portadas con efecto lupa dinámica (exacto a la captura del usuario)
+            if (videoFadeT < 0.99)
+              Opacity(
+                opacity: (1.0 - videoFadeT * 0.96).clamp(0.0, 1.0),
+                child: LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints box) {
+                    const double padX = 14;
+                    const double padTop = 94;
+                    const double padBottom = 104;
+                    final double usableW =
+                        math.max(120, box.maxWidth - padX * 2);
+                    final double usableH =
+                        math.max(160, box.maxHeight - padTop - padBottom);
+                    final double cellW = usableW / _cols;
+                    final double cellH = usableH / _rows;
+                    final double baseTile = math.min(cellW, cellH) * 0.82;
+
+                    final List<({int c, int r, double dist, bool isTarget})>
+                        cells = <({int c, int r, double dist, bool isTarget})>[];
+                    for (int r = 0; r < _rows; r++) {
+                      for (int c = 0; c < _cols; c++) {
+                        final double dist = (Offset(c.toDouble(), r.toDouble()) -
+                                spot)
+                            .distance;
+                        cells.add((
+                          c: c,
+                          r: r,
+                          dist: dist,
+                          isTarget: c == _targetCol && r == _targetRow,
+                        ));
+                      }
+                    }
+                    // Ordenar de más lejos a más cerca para que la portada iluminada quede encima
+                    cells.sort((a, b) => b.dist.compareTo(a.dist));
+
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: cells.map((cell) {
+                        final int idx = cell.r * _cols + cell.c;
+                        final String imgUrl = cell.isTarget
+                            ? top.artworkUrl
+                            : pool[idx % pool.length];
+
+                        // Curva de lupa radial: máximo brillo y tamaño bajo el foco
+                        final double focus =
+                            math.exp(-(cell.dist * cell.dist) / 1.55);
+                        double tileScale = 0.72 + focus * 0.76;
+                        double tileOpacity = (0.12 + focus * 0.88).clamp(0.12, 1.0);
+
+                        double cx = padX + (cell.c + 0.5) * cellW;
+                        double cy = padTop + (cell.r + 0.5) * cellH;
+
+                        if (zoomT > 0.0) {
+                          if (cell.isTarget) {
+                            // La canción #1 se acerca dramáticamente al centro
+                            tileScale = tileScale + zoomT * 2.65;
+                            tileOpacity = 1.0;
+                            cx = cx + ((box.maxWidth * 0.5) - cx) * zoomT;
+                            cy = cy + ((box.maxHeight * 0.45) - cy) * zoomT;
+                          } else {
+                            // Las demás portadas se apartan y desvanecen
+                            final Offset dir = Offset(
+                              cx - box.maxWidth * 0.5,
+                              cy - box.maxHeight * 0.45,
+                            );
+                            cx += dir.dx * zoomT * 0.75;
+                            cy += dir.dy * zoomT * 0.75;
+                            tileOpacity *= (1.0 - zoomT);
+                          }
+                        }
+
+                        final double renderedSize = baseTile * tileScale;
+
+                        return Positioned(
+                          left: cx - renderedSize / 2,
+                          top: cy - renderedSize / 2,
+                          width: renderedSize,
+                          height: renderedSize,
+                          child: Opacity(
+                            opacity: tileOpacity.clamp(0.0, 1.0),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  focus > 0.65 ? 8 : 5,
+                                ),
+                                boxShadow: focus > 0.55
+                                    ? <BoxShadow>[
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.70),
+                                          blurRadius: 18 * focus,
+                                          spreadRadius: 1,
+                                        ),
+                                      ]
+                                    : null,
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(
+                                  focus > 0.65 ? 8 : 5,
+                                ),
+                                child: _WrappedSquareArt(url: imgUrl),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(growable: false),
+                    );
+                  },
+                ),
+              ),
+
+            // Superposición editorial sobre el video corto (estilo segundo 055.2s)
+            if (videoFadeT > 0.25)
+              Positioned(
+                left: 26,
+                right: 26,
+                bottom: 112,
+                child: Opacity(
+                  opacity: ((videoFadeT - 0.25) / 0.75).clamp(0.0, 1.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.48),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: DajovColors.cyanBright.withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: Text(
+                          'N.º 1 • TU CANCIÓN MÁS ESCUCHADA',
+                          style: TextStyle(
+                            color: DajovColors.cyanBright,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.2,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        top.title,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 28,
+                          fontWeight: FontWeight.w900,
+                          height: 1.08,
+                          shadows: <Shadow>[
+                            Shadow(color: Colors.black87, blurRadius: 18),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        top.artist,
+                        style: TextStyle(
+                          color: DajovColors.cyanBright,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          shadows: const <Shadow>[
+                            Shadow(color: Colors.black87, blurRadius: 12),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'La reprodujiste ${top.playCount} veces (${top.totalMinutes} min). La canción perfecta para tu año.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.88),
+                          fontSize: 12.5,
+                          height: 1.35,
+                          shadows: const <Shadow>[
+                            Shadow(color: Colors.black87, blurRadius: 12),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 22),
-                Text(
-                  top.title,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 26,
-                    fontWeight: FontWeight.w900,
-                    height: 1.1,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _WrappedLiveVideoSurface extends StatelessWidget {
+  const _WrappedLiveVideoSurface({required this.controller});
+  final VideoController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: ValueListenableBuilder<int?>(
+        valueListenable: controller.id,
+        builder: (BuildContext context, int? textureId, _) {
+          if (textureId == null) return const SizedBox.shrink();
+          return ValueListenableBuilder<Rect?>(
+            valueListenable: controller.rect,
+            builder: (BuildContext context, Rect? rect, _) {
+              final double w =
+                  (rect != null && rect.width > 0) ? rect.width : 16;
+              final double h =
+                  (rect != null && rect.height > 0) ? rect.height : 9;
+              return FittedBox(
+                fit: BoxFit.cover,
+                child: SizedBox(
+                  width: w,
+                  height: h,
+                  child: Texture(
+                    textureId: textureId,
+                    filterQuality: FilterQuality.medium,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  top.artist,
-                  style: TextStyle(
-                    color: DajovColors.cyanBright,
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'La reprodujiste ${top.playCount} veces (${top.totalMinutes} min). La canción perfecta para tu año.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.72),
-                    fontSize: 12.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
 
 // ============================================================================
-// CAPÍTULO 5: TUS TOP CANCIONES (Lista editorial 1..5 como segundo 070.2s)
+// CAPÍTULO 5: TUS TOP CANCIONES (Lista editorial 1..5)
 // ============================================================================
 class _Chapter5TopSongsList extends StatelessWidget {
   const _Chapter5TopSongsList({
@@ -1673,7 +2104,7 @@ class _Chapter5TopSongsList extends StatelessWidget {
 }
 
 // ============================================================================
-// CAPÍTULO 6: ÁLBUMES EN PILA VINILO «2026» (Segundos 080.2s – 090.2s)
+// CAPÍTULO 6: ÁLBUMES EN PILA VINILO «2026»
 // ============================================================================
 class _Chapter6AlbumsStack extends StatefulWidget {
   const _Chapter6AlbumsStack({required this.stats});
@@ -1718,7 +2149,6 @@ class _Chapter6AlbumsStackState extends State<_Chapter6AlbumsStack> {
               child: Stack(
                 alignment: Alignment.center,
                 children: <Widget>[
-                  // Carátulas apiladas detrás (efecto colección física)
                   Transform.translate(
                     offset: const Offset(8, -10),
                     child: Transform.rotate(
@@ -1747,7 +2177,6 @@ class _Chapter6AlbumsStackState extends State<_Chapter6AlbumsStack> {
                       ),
                     ),
                   ),
-                  // Portada frontal: pasa del vinilo «2026» al Top Álbum
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 620),
                     child: !_revealed || topAlbum == null
@@ -1871,16 +2300,18 @@ class _Chapter6AlbumsStackState extends State<_Chapter6AlbumsStack> {
 }
 
 // ============================================================================
-// CAPÍTULO 7: SOBRE HOLOGRÁFICO + TARJETAS COLECCIONABLES 3D «TU ARTISTA TOP»
-// (Segundos 115.2s – 148.2s del video)
+// CAPÍTULO 7: SOBRE METÁLICO SELLADO ULTRARREALISTA (DESLIZA PARA RASGAR)
+//             + MAZO DE TARJETAS COLECCIONABLES 3D «TU ARTISTA TOP»
 // ============================================================================
 class _Chapter7HolographicArtistPack extends StatefulWidget {
   const _Chapter7HolographicArtistPack({
     required this.stats,
+    required this.shimmerAnimation,
     required this.onPauseAutoAdvance,
   });
 
   final ListeningStats stats;
+  final Animation<double> shimmerAnimation;
   final VoidCallback onPauseAutoAdvance;
 
   @override
@@ -1889,28 +2320,68 @@ class _Chapter7HolographicArtistPack extends StatefulWidget {
 }
 
 class _Chapter7HolographicArtistPackState
-    extends State<_Chapter7HolographicArtistPack> {
+    extends State<_Chapter7HolographicArtistPack>
+    with SingleTickerProviderStateMixin {
   bool _packOpened = false;
+  bool _isFinishingRip = false;
+  double _tearProgress = 0.0; // 0.0 = totalmente sellado, 1.0 = rasgado completo
   int _activeCardPage = 0;
+
   late final PageController _deckController;
-  Timer? _autoOpenTimer;
+  late final AnimationController _ripFinishController;
+
+  static const double _packWidth = 264.0;
+  static const double _packHeight = 368.0;
+  static const double _tearSeamY = 58.0;
 
   @override
   void initState() {
     super.initState();
     _deckController = PageController(viewportFraction: 0.84);
-    _autoOpenTimer = Timer(const Duration(milliseconds: 1850), () {
-      if (mounted && !_packOpened) {
-        setState(() => _packOpened = true);
-      }
-    });
+    _ripFinishController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    )..addStatusListener((AnimationStatus status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _packOpened = true);
+        }
+      });
   }
 
   @override
   void dispose() {
-    _autoOpenTimer?.cancel();
+    _ripFinishController.dispose();
     _deckController.dispose();
     super.dispose();
+  }
+
+  void _handleTearDragUpdate(DragUpdateDetails details) {
+    if (_isFinishingRip || _packOpened) return;
+    widget.onPauseAutoAdvance();
+    final double delta = details.delta.dx / (_packWidth * 0.88);
+    setState(() {
+      _tearProgress = (_tearProgress + delta).clamp(0.0, 1.0);
+    });
+    if (_tearProgress >= 0.86) {
+      _completeRipAnimation();
+    }
+  }
+
+  void _handleTearDragEnd(DragEndDetails details) {
+    if (_isFinishingRip || _packOpened) return;
+    final double vx = details.velocity.pixelsPerSecond.dx;
+    if (_tearProgress >= 0.64 || (vx > 520 && _tearProgress >= 0.28)) {
+      _completeRipAnimation();
+    }
+  }
+
+  void _completeRipAnimation() {
+    if (_isFinishingRip) return;
+    setState(() {
+      _isFinishingRip = true;
+      _tearProgress = 1.0;
+    });
+    unawaited(_ripFinishController.forward(from: 0));
   }
 
   @override
@@ -1927,203 +2398,633 @@ class _Chapter7HolographicArtistPackState
     }
 
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 520),
+      duration: const Duration(milliseconds: 560),
       switchInCurve: Curves.easeOutBack,
       child: !_packOpened
-          ? GestureDetector(
-              key: const ValueKey<String>('foilPack'),
-              onTap: () {
-                widget.onPauseAutoAdvance();
-                setState(() => _packOpened = true);
-              },
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    // Tira superior metálica rasgable del sobre (como 115.2s)
-                    Transform.rotate(
-                      angle: -0.08,
-                      child: Container(
-                        width: 226,
-                        height: 16,
+          ? _buildSealedInteractivePack(artists)
+          : _buildOpenedCardsDeck(artists),
+    );
+  }
+
+  Widget _buildSealedInteractivePack(List<WrappedArtistStat> artists) {
+    return Center(
+      key: const ValueKey<String>('sealedRealisticPack'),
+      child: AnimatedBuilder(
+        animation: Listenable.merge(<Listenable>[
+          widget.shimmerAnimation,
+          _ripFinishController,
+        ]),
+        builder: (BuildContext context, Widget? _) {
+          final double finishT =
+              Curves.easeOutCubic.transform(_ripFinishController.value);
+          final double shimmer = widget.shimmerAnimation.value;
+          final double peekCardRise =
+              ((_tearProgress - 0.35) / 0.65).clamp(0.0, 1.0) * 26.0 +
+                  finishT * 95.0;
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                'Escuchaste a ${widget.stats.uniqueArtistsCount} artistas',
+                style: TextStyle(
+                  color: DajovColors.cyanBright,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 18),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: _handleTearDragUpdate,
+                onHorizontalDragEnd: _handleTearDragEnd,
+                child: SizedBox(
+                  width: _packWidth + 32,
+                  height: _packHeight + 48,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
+                    children: <Widget>[
+                      // Resplandor ambiental holográfico detrás del sobre que crece al rasgarse
+                      Container(
+                        width: _packWidth * (0.92 + _tearProgress * 0.22),
+                        height: _packHeight * 0.88,
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(4),
-                          gradient: LinearGradient(
-                            colors: <Color>[
-                              Colors.white,
-                              DajovColors.cyanBright,
-                              const Color(0xFFD8E4FF),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    // Sobre holográfico plateado «Tu artista top • WRAPPED 2026»
-                    Container(
-                      width: 242,
-                      height: 320,
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: <Color>[
-                            const Color(0xFFF3F6FA),
-                            Color.lerp(
-                              const Color(0xFFDCEEF8),
-                              DajovColors.cyanBright,
-                              0.32,
-                            )!,
-                            const Color(0xFFF8E8F4),
-                            const Color(0xFFD5F4EA),
+                          borderRadius: BorderRadius.circular(28),
+                          boxShadow: <BoxShadow>[
+                            BoxShadow(
+                              color: DajovColors.cyan.withValues(
+                                alpha: 0.22 + _tearProgress * 0.38,
+                              ),
+                              blurRadius: 48 + _tearProgress * 28,
+                              spreadRadius: 2 + _tearProgress * 8,
+                            ),
                           ],
                         ),
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: DajovColors.cyan.withValues(alpha: 0.35),
-                            blurRadius: 36,
-                            offset: const Offset(0, 16),
-                          ),
-                        ],
                       ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                const SizedBox(height: 8),
-                                const Text(
-                                  'Tu\nartista\ntop',
-                                  style: TextStyle(
-                                    color: Color(0xFF0A0A0E),
-                                    fontSize: 38,
-                                    fontWeight: FontWeight.w900,
-                                    height: 0.96,
-                                    letterSpacing: -1.4,
-                                  ),
+
+                      // Asomo de la tarjeta #1 saliendo desde el interior a medida que se abre
+                      if (_tearProgress > 0.28 || _isFinishingRip)
+                        Positioned(
+                          top: 44 - peekCardRise,
+                          child: Opacity(
+                            opacity: ((_tearProgress - 0.28) / 0.45)
+                                .clamp(0.0, 1.0),
+                            child: Container(
+                              width: _packWidth - 26,
+                              height: 130,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(18),
+                                gradient: LinearGradient(
+                                  colors: <Color>[
+                                    const Color(0xFF14141F),
+                                    DajovColors.cyan.withValues(alpha: 0.55),
+                                    const Color(0xFF1B1B28),
+                                  ],
                                 ),
-                                const Spacer(),
-                                Text(
-                                  'SOBRE DE TARJETAS   n.º 1–${artists.length}',
-                                  style: const TextStyle(
-                                    color: Color(0xFF181820),
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.5,
-                                  ),
+                                border: Border.all(
+                                  color: DajovColors.cyanBright,
+                                  width: 1.4,
                                 ),
-                              ],
-                            ),
-                          ),
-                          RotatedBox(
-                            quarterTurns: 1,
-                            child: Text(
-                              'WRAPPED${widget.stats.year}',
-                              style: const TextStyle(
-                                color: Color(0xFF0A0A0E),
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 1.2,
+                              ),
+                              padding: const EdgeInsets.only(top: 12),
+                              alignment: Alignment.topCenter,
+                              child: Text(
+                                '★  ${artists.first.artist.toUpperCase()}  ★',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 1.4,
+                                ),
                               ),
                             ),
                           ),
-                        ],
+                        ),
+
+                      // Cuerpo principal + tapa sellada/rasgable del sobre metálico realista
+                      Transform.translate(
+                        offset: Offset(0, finishT * 42),
+                        child: Opacity(
+                          opacity: (1.0 - finishT * 0.85).clamp(0.0, 1.0),
+                          child: SizedBox(
+                            width: _packWidth,
+                            height: _packHeight,
+                            child: CustomPaint(
+                              painter: _RealisticSealedFoilPackPainter(
+                                shimmer: shimmer,
+                                tearProgress: _tearProgress,
+                                finishFlyAway: finishT,
+                                seamY: _tearSeamY,
+                                accent: DajovColors.cyan,
+                                accentBright: DajovColors.cyanBright,
+                                year: widget.stats.year,
+                                artistCount: artists.length,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
+
+                      // Indicador interactivo deslizante justo sobre la línea de rasgado
+                      if (!_isFinishingRip)
+                        Positioned(
+                          top: 24 + _tearSeamY - 19,
+                          left: 16 +
+                              (_tearProgress * (_packWidth - 42))
+                                  .clamp(0.0, _packWidth - 42),
+                          child: _TearSliderThumb(
+                            progress: _tearProgress,
+                            pulse: shimmer,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              AnimatedOpacity(
+                opacity: _isFinishingRip ? 0.0 : 1.0,
+                duration: const Duration(milliseconds: 220),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.swipe_right_rounded,
+                      size: 16,
+                      color: DajovColors.cyanBright,
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(width: 6),
                     Text(
-                      'Toca el sobre para abrir tus tarjetas',
+                      _tearProgress < 0.08
+                          ? 'Desliza tu dedo por la línea para rasgar el sobre'
+                          : 'Sigue deslizando... ${(_tearProgress * 100).round()}%',
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.78),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                        color: Colors.white.withValues(alpha: 0.86),
+                        fontSize: 12.2,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ],
                 ),
               ),
-            )
-          : Padding(
-              key: const ValueKey<String>('openedDeck'),
-              padding: const EdgeInsets.only(top: 78, bottom: 84),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  Text(
-                    _activeCardPage == 0
-                        ? 'Tu top artista • N.º 1'
-                        : 'N.º ${_activeCardPage + 1}',
-                    style: TextStyle(
-                      color: DajovColors.cyanBright,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 396,
-                    child: PageView.builder(
-                      controller: _deckController,
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: artists.length,
-                      onPageChanged: (int idx) {
-                        widget.onPauseAutoAdvance();
-                        setState(() => _activeCardPage = idx);
-                      },
-                      itemBuilder: (BuildContext context, int index) {
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: _FlippableHolographicArtistCard(
-                            artist: artists[index],
-                            rank: index + 1,
-                            year: widget.stats.year,
-                            dominantTime: widget.stats.dominantTimeLabel
-                                .split(' ')
-                                .first,
-                            onInteracted: widget.onPauseAutoAdvance,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  // Indicadores de puntos de las tarjetas (como 145.2s)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: List<Widget>.generate(artists.length, (int i) {
-                      final bool active = i == _activeCardPage;
-                      return AnimatedContainer(
-                        duration: const Duration(milliseconds: 220),
-                        width: active ? 16 : 6,
-                        height: 6,
-                        margin: const EdgeInsets.symmetric(horizontal: 3),
-                        decoration: BoxDecoration(
-                          color: active
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: 0.30),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      );
-                    }),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Toca la tarjeta para dar vuelta • Desliza para ver el resto',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.72),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            ],
+          );
+        },
+      ),
     );
+  }
+
+  Widget _buildOpenedCardsDeck(List<WrappedArtistStat> artists) {
+    return Padding(
+      key: const ValueKey<String>('openedDeck'),
+      padding: const EdgeInsets.only(top: 78, bottom: 84),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          Text(
+            _activeCardPage == 0
+                ? 'Tu top artista • N.º 1'
+                : 'N.º ${_activeCardPage + 1}',
+            style: TextStyle(
+              color: DajovColors.cyanBright,
+              fontSize: 15,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 396,
+            child: PageView.builder(
+              controller: _deckController,
+              physics: const BouncingScrollPhysics(),
+              itemCount: artists.length,
+              onPageChanged: (int idx) {
+                widget.onPauseAutoAdvance();
+                setState(() => _activeCardPage = idx);
+              },
+              itemBuilder: (BuildContext context, int index) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: _FlippableHolographicArtistCard(
+                    artist: artists[index],
+                    rank: index + 1,
+                    year: widget.stats.year,
+                    dominantTime:
+                        widget.stats.dominantTimeLabel.split(' ').first,
+                    onInteracted: widget.onPauseAutoAdvance,
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List<Widget>.generate(artists.length, (int i) {
+              final bool active = i == _activeCardPage;
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                width: active ? 16 : 6,
+                height: 6,
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                decoration: BoxDecoration(
+                  color: active
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: 0.30),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              );
+            }),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Toca la tarjeta para dar vuelta • Desliza para ver el resto',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.72),
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TearSliderThumb extends StatelessWidget {
+  const _TearSliderThumb({
+    required this.progress,
+    required this.pulse,
+  });
+
+  final double progress;
+  final double pulse;
+
+  @override
+  Widget build(BuildContext context) {
+    final double nudge =
+        progress < 0.05 ? math.sin(pulse * math.pi * 6) * 4.0 : 0.0;
+    return Transform.translate(
+      offset: Offset(nudge, 0),
+      child: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: const Color(0xFF0A0A0F),
+          border: Border.all(color: DajovColors.cyanBright, width: 2.0),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: DajovColors.cyan.withValues(alpha: 0.72),
+              blurRadius: 16,
+              spreadRadius: 1,
+            ),
+          ],
+        ),
+        alignment: Alignment.center,
+        child: Icon(
+          Icons.double_arrow_rounded,
+          color: DajovColors.cyanBright,
+          size: 19,
+        ),
+      ),
+    );
+  }
+}
+
+/// Pinta un sobre metalizado holográfico 3D realista sellado con bordes
+/// termosellados (crimps), brillos especulares de aluminio y tira superior
+/// que se rasga y enrosca progresivamente conforme el usuario desliza el dedo.
+class _RealisticSealedFoilPackPainter extends CustomPainter {
+  const _RealisticSealedFoilPackPainter({
+    required this.shimmer,
+    required this.tearProgress,
+    required this.finishFlyAway,
+    required this.seamY,
+    required this.accent,
+    required this.accentBright,
+    required this.year,
+    required this.artistCount,
+  });
+
+  final double shimmer;
+  final double tearProgress;
+  final double finishFlyAway;
+  final double seamY;
+  final Color accent;
+  final Color accentBright;
+  final int year;
+  final int artistCount;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double w = size.width;
+    final double h = size.height;
+    final double tearX = (tearProgress * w).clamp(0.0, w);
+
+    final Shader foilShader = LinearGradient(
+      begin: Alignment(-1.4 + shimmer * 1.4, -1.0),
+      end: Alignment(1.0 + shimmer * 0.6, 1.2),
+      colors: <Color>[
+        const Color(0xFFE7ECF2),
+        Color.lerp(const Color(0xFFD6EEF8), accentBright, 0.30)!,
+        const Color(0xFFFDFDFF),
+        const Color(0xFFF5DDF0),
+        const Color(0xFFD0F3E8),
+        const Color(0xFFC8D3E2),
+      ],
+      stops: const <double>[0.0, 0.22, 0.44, 0.64, 0.82, 1.0],
+    ).createShader(Offset.zero & size);
+
+    // 1. Interior oscuro brillante visible a través de la abertura rasgada
+    if (tearProgress > 0.02) {
+      final Rect slitRect = Rect.fromLTWH(2, seamY - 5, tearX.clamp(0, w - 4), 12);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(slitRect, const Radius.circular(4)),
+        Paint()..color = const Color(0xFF0A0A12),
+      );
+      canvas.drawLine(
+        Offset(4, seamY),
+        Offset(tearX.clamp(4, w - 4), seamY),
+        Paint()
+          ..color = accentBright.withValues(alpha: 0.92)
+          ..strokeWidth = 3.2
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+      );
+    }
+
+    // 2. Cuerpo inferior del sobre (debajo de la línea de rasgado)
+    final Path bodyPath = Path()..moveTo(0, seamY);
+    // Borde superior ligeramente dentado en la zona ya rasgada
+    if (tearX > 4) {
+      for (double x = 0; x <= tearX; x += 8) {
+        final double jag = ((x ~/ 8).isEven ? -1.8 : 1.6);
+        bodyPath.lineTo(math.min(x, tearX), seamY + jag);
+      }
+    }
+    bodyPath
+      ..lineTo(w, seamY)
+      ..lineTo(w, h - 6)
+      ..quadraticBezierTo(w, h, w - 6, h)
+      ..lineTo(6, h)
+      ..quadraticBezierTo(0, h, 0, h - 6)
+      ..close();
+
+    // Sombra física del sobre
+    canvas.drawShadow(bodyPath, Colors.black, 18, true);
+    canvas.drawPath(bodyPath, Paint()..shader = foilShader);
+
+    // Sombreado 3D acolchado (pillow shading) para dar volumen de bolsa llena
+    canvas.save();
+    canvas.clipPath(bodyPath);
+    canvas.drawRect(
+      Rect.fromLTWH(0, seamY, w, h - seamY),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: <Color>[
+            Colors.black.withValues(alpha: 0.24),
+            Colors.white.withValues(alpha: 0.22),
+            Colors.transparent,
+            Colors.white.withValues(alpha: 0.16),
+            Colors.black.withValues(alpha: 0.26),
+          ],
+          stops: const <double>[0.0, 0.12, 0.50, 0.88, 1.0],
+        ).createShader(Rect.fromLTWH(0, seamY, w, h - seamY)),
+    );
+
+    // Destello especular diagonal que se mueve como aluminio real
+    final double sheenX = -w * 0.4 + shimmer * w * 1.8;
+    final Path sheenPath = Path()
+      ..moveTo(sheenX, seamY)
+      ..lineTo(sheenX + 52, seamY)
+      ..lineTo(sheenX - 28, h)
+      ..lineTo(sheenX - 80, h)
+      ..close();
+    canvas.drawPath(
+      sheenPath,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.32)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
+    );
+
+    // Borde inferior termosellado (estrías metálicas verticales)
+    _drawCrimpedEdge(canvas, Rect.fromLTWH(0, h - 20, w, 20));
+
+    // Tipografía estampada en tinta negra profunda sobre el aluminio
+    _drawPackTypography(canvas, size);
+    canvas.restore();
+
+    // 3. Tapa superior sellada (unida al cuerpo de tearX..w, y despegándose/curvándose de 0..tearX)
+    canvas.save();
+    if (finishFlyAway > 0.0) {
+      canvas.translate(finishFlyAway * 55, -finishFlyAway * 130);
+      canvas.rotate(-finishFlyAway * 0.24);
+    } else if (tearProgress > 0.01) {
+      // Pivote en el punto exacto de rasgado (tearX, seamY) para que se levante progresivamente
+      final double peelAngle = -0.06 - (tearProgress * 0.24);
+      final double liftY = -tearProgress * 22.0;
+      canvas.translate(tearX, seamY + liftY);
+      canvas.rotate(peelAngle);
+      canvas.translate(-tearX, -seamY);
+    }
+
+    final Path topCapPath = Path()
+      ..moveTo(6, 0)
+      ..lineTo(w - 6, 0)
+      ..quadraticBezierTo(w, 0, w, 6)
+      ..lineTo(w, seamY);
+    if (tearX > 4) {
+      topCapPath.lineTo(tearX, seamY);
+      for (double x = tearX; x >= 0; x -= 8) {
+        final double jag = ((x ~/ 8).isEven ? -2.2 : 1.5);
+        topCapPath.lineTo(math.max(0, x), seamY + jag);
+      }
+    } else {
+      topCapPath.lineTo(0, seamY);
+    }
+    topCapPath
+      ..lineTo(0, 6)
+      ..quadraticBezierTo(0, 0, 6, 0)
+      ..close();
+
+    canvas.drawPath(topCapPath, Paint()..shader = foilShader);
+    canvas.save();
+    canvas.clipPath(topCapPath);
+    // Sombreado lateral de la tapa
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, w, seamY),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: <Color>[
+            Colors.black.withValues(alpha: 0.20),
+            Colors.white.withValues(alpha: 0.20),
+            Colors.transparent,
+            Colors.black.withValues(alpha: 0.22),
+          ],
+          stops: const <double>[0.0, 0.14, 0.55, 1.0],
+        ).createShader(Rect.fromLTWH(0, 0, w, seamY)),
+    );
+    // Estrías termoselladas en el borde superior
+    _drawCrimpedEdge(canvas, Rect.fromLTWH(0, 0, w, 20));
+    canvas.restore();
+
+    // Sello «EDICIÓN COLECCIONABLE» en la solapa superior
+    final TextPainter capTp = TextPainter(
+      text: TextSpan(
+        text: 'DAJOV • EDICIÓN SELLADA $year',
+        style: const TextStyle(
+          color: Color(0xB3101018),
+          fontSize: 9.2,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 1.5,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    capTp.paint(canvas, Offset((w - capTp.width) / 2, 29));
+    canvas.restore();
+
+    // 4. Línea perforada de rasgado en la parte aún sellada (tearX -> w) + muesca lateral
+    if (tearX < w - 8 && finishFlyAway == 0.0) {
+      final Paint dashPaint = Paint()
+        ..color = const Color(0xCC12121A)
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round;
+      for (double x = math.max(10, tearX + 6); x < w - 8; x += 10) {
+        canvas.drawLine(Offset(x, seamY), Offset(math.min(x + 5, w - 8), seamY), dashPaint);
+      }
+      // Muesca triangular de apertura en el borde derecho
+      final Path notchRight = Path()
+        ..moveTo(w, seamY - 5)
+        ..lineTo(w - 7, seamY)
+        ..lineTo(w, seamY + 5)
+        ..close();
+      canvas.drawPath(notchRight, Paint()..color = const Color(0xFF0A0A0E));
+    }
+
+    // Contorno metálico fino del sobre
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, seamY, w, h - seamY),
+        const Radius.circular(6),
+      ),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..color = Colors.white.withValues(alpha: 0.55),
+    );
+  }
+
+  void _drawCrimpedEdge(Canvas canvas, Rect rect) {
+    canvas.drawRect(
+      rect,
+      Paint()..color = Colors.black.withValues(alpha: 0.08),
+    );
+    final Paint ridgeLight = Paint()
+      ..color = Colors.white.withValues(alpha: 0.36)
+      ..strokeWidth = 1.2;
+    final Paint ridgeDark = Paint()
+      ..color = Colors.black.withValues(alpha: 0.18)
+      ..strokeWidth = 1.2;
+    for (double x = 4; x < rect.width; x += 6) {
+      canvas.drawLine(
+        Offset(x, rect.top),
+        Offset(x, rect.bottom),
+        ridgeDark,
+      );
+      canvas.drawLine(
+        Offset(x + 1.5, rect.top),
+        Offset(x + 1.5, rect.bottom),
+        ridgeLight,
+      );
+    }
+    canvas.drawLine(
+      Offset(0, rect.top == 0 ? rect.bottom : rect.top),
+      Offset(rect.width, rect.top == 0 ? rect.bottom : rect.top),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.20)
+        ..strokeWidth = 1.0,
+    );
+  }
+
+  void _drawPackTypography(Canvas canvas, Size size) {
+    final double w = size.width;
+    final double h = size.height;
+
+    // Título gigante «Tu / artista / top»
+    final TextPainter titleTp = TextPainter(
+      text: const TextSpan(
+        text: 'Tu\nartista\ntop',
+        style: TextStyle(
+          color: Color(0xFF0A0A10),
+          fontSize: 44,
+          fontWeight: FontWeight.w900,
+          height: 0.94,
+          letterSpacing: -1.8,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: w - 64);
+    titleTp.paint(canvas, Offset(20, seamY + 26));
+
+    // Etiqueta vertical «WRAPPED 2026» a la derecha
+    canvas.save();
+    canvas.translate(w - 22, seamY + 26);
+    canvas.rotate(math.pi / 2);
+    final TextPainter sideTp = TextPainter(
+      text: TextSpan(
+        text: 'WRAPPED$year',
+        style: const TextStyle(
+          color: Color(0xFF0A0A10),
+          fontSize: 19,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 1.5,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    sideTp.paint(canvas, Offset.zero);
+    canvas.restore();
+
+    // Franja inferior de información + micro código de barras
+    final TextPainter footTp = TextPainter(
+      text: TextSpan(
+        text: 'SOBRE DE TARJETAS   N.º 1–$artistCount',
+        style: const TextStyle(
+          color: Color(0xDD12121A),
+          fontSize: 10.2,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.8,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    footTp.paint(canvas, Offset(20, h - 52));
+
+    // Mini código de barras decorativo
+    final Paint barPaint = Paint()..color = const Color(0xAA12121A);
+    double bx = 20;
+    const List<double> widths = <double>[2, 1, 3, 1, 2, 2, 1, 3, 1, 2, 1, 2, 3, 1];
+    for (int i = 0; i < widths.length; i++) {
+      canvas.drawRect(Rect.fromLTWH(bx, h - 36, widths[i], 10), barPaint);
+      bx += widths[i] + 2.2;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RealisticSealedFoilPackPainter oldDelegate) {
+    return oldDelegate.shimmer != shimmer ||
+        oldDelegate.tearProgress != tearProgress ||
+        oldDelegate.finishFlyAway != finishFlyAway ||
+        oldDelegate.accent != accent;
   }
 }
 
@@ -2533,7 +3434,7 @@ class _CardStatCell extends StatelessWidget {
 }
 
 // ============================================================================
-// CAPÍTULO 8: GRAN FINAL («Uf, qué año» – Segundos 170.2s – 178.2s)
+// CAPÍTULO 8: GRAN FINAL («Uf, qué año»)
 // ============================================================================
 class _Chapter8Finale extends StatelessWidget {
   const _Chapter8Finale({
