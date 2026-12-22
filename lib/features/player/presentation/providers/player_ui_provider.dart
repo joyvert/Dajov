@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:dajov/core/network/connectivity_probe.dart';
 import 'package:dajov/core/theme/ambient_palette_provider.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
+import 'package:dajov/features/wrapped/presentation/providers/listening_stats_provider.dart';
 import 'package:dajov/features/listen_together/presentation/providers/listen_together_provider.dart';
 import 'package:dajov/features/offline/presentation/providers/offline_downloads_provider.dart';
 import 'package:dajov/features/player/data/engine/dajov_audio_handler.dart';
@@ -356,6 +357,16 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     _engineSubscriptions.add(
       engine.positionStream.listen((Duration position) {
         if (!ref.mounted || state.isSwitchingMode) return;
+        final Duration prev = state.position;
+        if (state.isPlaying && position > prev) {
+          final Duration delta = position - prev;
+          if (delta.inMilliseconds > 0 && delta.inMilliseconds <= 5000) {
+            ref.read(listeningStatsProvider.notifier).recordListeningProgress(
+                  track: state.currentTrack,
+                  delta: delta,
+                );
+          }
+        }
         if ((position - state.position).abs().inMilliseconds >= 180 ||
             position == Duration.zero) {
           state = state.copyWith(position: position);
@@ -1453,6 +1464,9 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   }
 
   Future<void> _handleTrackCompleted() async {
+    ref
+        .read(listeningStatsProvider.notifier)
+        .markTrackCompleted(state.currentTrack);
     switch (state.repeatMode) {
       case PlaybackRepeatMode.one:
         seekTo(Duration.zero);

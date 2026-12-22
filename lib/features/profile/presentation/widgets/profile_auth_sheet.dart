@@ -15,6 +15,9 @@ import 'package:dajov/features/player/presentation/providers/player_ui_provider.
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/profile/presentation/widgets/user_profile_avatar.dart';
+import 'package:dajov/features/wrapped/domain/entities/listening_stats.dart';
+import 'package:dajov/features/wrapped/presentation/providers/listening_stats_provider.dart';
+import 'package:dajov/features/wrapped/presentation/widgets/wrapped_stories_sheet.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -437,6 +440,7 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
       playerUiProvider.select((PlayerUiState s) => s.volume),
     );
     final DajovThemePreset activeTheme = ref.watch(appThemeProvider);
+    final ListeningStats wrappedStats = ref.watch(listeningStatsProvider);
     final AppUpdateState updateState = ref.watch(appUpdateProvider);
 
     return ClipRRect(
@@ -672,6 +676,18 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   ),
                   const SizedBox(height: 8),
                 ],
+                _AccountOptionTile(
+                  icon: Icons.auto_awesome_rounded,
+                  title: 'Tu Dajov Wrapped ${wrappedStats.year}',
+                  subtitle: wrappedStats.hasRealData
+                      ? '${wrappedStats.totalMinutes} min • ${wrappedStats.totalPlays} reproducciones • Toca para abrir'
+                      : 'Vista previa interactiva con canciones de ejemplo',
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    unawaited(showDajovWrappedSheet(context));
+                  },
+                ),
+                const SizedBox(height: 8),
                 _AccountOptionTile(
                   icon: Icons.palette_rounded,
                   title: 'Tema de color',

@@ -10,6 +10,8 @@ import 'package:dajov/features/search/data/datasources/invidious_remote_datasour
 import 'package:dajov/features/search/data/datasources/itunes_music_datasource.dart';
 import 'package:dajov/features/search/data/datasources/ytmusic_innertube_datasource.dart';
 import 'package:dajov/features/search/domain/entities/search_models.dart';
+import 'package:dajov/features/wrapped/domain/entities/listening_stats.dart';
+import 'package:dajov/features/wrapped/presentation/providers/listening_stats_provider.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -740,6 +742,17 @@ class HomeRecommendationsNotifier extends Notifier<HomeRecommendationsState> {
         final double decay = math.max(0.8, 2.0 - (idx * 0.12));
         accumulate(t, decay, isRecent: idx < 3);
         idx++;
+      }
+      final ListeningStats wrapped = ref.read(listeningStatsProvider);
+      if (wrapped.hasRealData) {
+        for (final WrappedArtistStat artistStat in wrapped.topArtists.take(12)) {
+          final String key = _primaryArtistKey(artistStat.artist);
+          if (key.length >= 3 && key != 'artista' && key != 'dajov cloud') {
+            final double boost =
+                math.min(6.0, 1.4 + (artistStat.playCount * 0.45));
+            weights[key] = (weights[key] ?? 0.0) + boost;
+          }
+        }
       }
     } catch (_) {
       // Continuar sin vector de usuario si los providers aún están montándose.
