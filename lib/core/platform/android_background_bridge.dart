@@ -17,6 +17,7 @@ class AndroidBackgroundBridge {
   AndroidBackgroundBridge._() {
     if (_isAndroid) {
       _channel.setMethodCallHandler(_handleMethodCall);
+      unawaited(refreshHeadphonesConnected());
     }
   }
 
@@ -24,6 +25,9 @@ class AndroidBackgroundBridge {
 
   static const MethodChannel _channel = MethodChannel('com.dajov/background');
 
+  final ValueNotifier<bool> headphonesConnected = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> nativeAudioLimiterActive =
+      ValueNotifier<bool>(false);
   AudioInterruptionCallback? onAudioInterruption;
   MediaNotificationActionCallback? onMediaAction;
 
@@ -51,7 +55,49 @@ class AndroidBackgroundBridge {
       return null;
     }
 
+    if (call.method == 'onHeadphonesChanged') {
+      final bool connected = (call.arguments as bool?) ?? false;
+      if (headphonesConnected.value != connected) {
+        headphonesConnected.value = connected;
+      }
+      return null;
+    }
+
+    if (call.method == 'onNativeLimiterChanged') {
+      final bool active = (call.arguments as bool?) ?? false;
+      if (nativeAudioLimiterActive.value != active) {
+        nativeAudioLimiterActive.value = active;
+      }
+      return null;
+    }
+
     return null;
+  }
+
+  Future<bool> isMeteredNetwork() async {
+    if (!_isAndroid) return false;
+    try {
+      final bool? metered =
+          await _channel.invokeMethod<bool>('isMeteredNetwork');
+      return metered ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> refreshHeadphonesConnected() async {
+    if (!_isAndroid) return false;
+    try {
+      final bool? connected =
+          await _channel.invokeMethod<bool>('areHeadphonesConnected');
+      final bool value = connected ?? false;
+      if (headphonesConnected.value != value) {
+        headphonesConnected.value = value;
+      }
+      return value;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> moveToBackground() async {

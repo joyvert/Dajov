@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dajov/core/network/connectivity_probe.dart';
+import 'package:dajov/core/platform/android_background_bridge.dart';
 import 'package:dajov/core/theme/ambient_palette_provider.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
 import 'package:dajov/features/wrapped/presentation/providers/listening_stats_provider.dart';
@@ -1230,10 +1231,22 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       (DajovTrack t) => t.id == state.currentTrack.id,
     );
     if (currentIndex < 0) return;
-    final int nextIndex = (currentIndex + 1) % state.queue.length;
-    final DajovTrack nextTrack = state.queue[nextIndex];
-    if (nextTrack.id != state.currentTrack.id) {
-      unawaited(prefetchTrack(nextTrack));
+    unawaited(_prefetchUpcomingAdaptive(currentIndex));
+  }
+
+  Future<void> _prefetchUpcomingAdaptive(int currentIndex) async {
+    final bool isMetered =
+        await AndroidBackgroundBridge.instance.isMeteredNetwork();
+    if (!ref.mounted || state.queue.length < 2) return;
+    // En Wi-Fi / red no medida pre-resuelve las próximas 2 pistas; en datos
+    // móviles conserva ancho de banda pre-resolviendo solo la siguiente.
+    final int lookahead = isMetered ? 1 : (state.queue.length > 2 ? 2 : 1);
+    for (int offset = 1; offset <= lookahead; offset++) {
+      final int idx = (currentIndex + offset) % state.queue.length;
+      final DajovTrack candidate = state.queue[idx];
+      if (candidate.id != state.currentTrack.id) {
+        unawaited(prefetchTrack(candidate));
+      }
     }
   }
 

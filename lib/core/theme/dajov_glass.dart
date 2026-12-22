@@ -21,21 +21,28 @@ class GlassStyle {
   });
 
   static const GlassStyle panel = GlassStyle(
-    blurSigma: 18.0,
-    tintColor: DajovColors.glassFill,
+    blurSigma: 0.0,
+    tintColor: Color(0xDC0E0D12),
     borderWidth: 1.0,
     borderRadius: BorderRadius.all(Radius.circular(20)),
+    boxShadow: <BoxShadow>[
+      BoxShadow(
+        color: Color(0x38000000),
+        blurRadius: 16,
+        offset: Offset(0, 6),
+      ),
+    ],
   );
 
   static const GlassStyle pill = GlassStyle(
-    blurSigma: 22.0,
+    blurSigma: 10.0,
     tintColor: DajovColors.glassFillStrong,
     borderWidth: 1.0,
     borderRadius: BorderRadius.all(Radius.circular(28)),
   );
 
   static const GlassStyle dock = GlassStyle(
-    blurSigma: 26.0,
+    blurSigma: 14.0,
     tintColor: DajovColors.glassFillStrong,
     borderColor: DajovColors.hairlineBorder,
     borderWidth: 1.0,
@@ -101,29 +108,33 @@ class DajovGlassContainer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Widget decorated = DecoratedBox(
+      decoration: BoxDecoration(
+        color: style.tintColor,
+        borderRadius: style.borderRadius,
+        border: Border.all(
+          color: style.resolvedBorderColor,
+          width: style.borderWidth,
+        ),
+        boxShadow: style.boxShadow,
+      ),
+      child: Padding(
+        padding: padding,
+        child: child,
+      ),
+    );
+
     final Widget surface = ClipRRect(
       borderRadius: style.borderRadius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: style.blurSigma,
-          sigmaY: style.blurSigma,
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: style.tintColor,
-            borderRadius: style.borderRadius,
-            border: Border.all(
-              color: style.resolvedBorderColor,
-              width: style.borderWidth,
-            ),
-            boxShadow: style.boxShadow,
-          ),
-          child: Padding(
-            padding: padding,
-            child: child,
-          ),
-        ),
-      ),
+      child: style.blurSigma > 0.0
+          ? BackdropFilter(
+              filter: ImageFilter.blur(
+                sigmaX: style.blurSigma,
+                sigmaY: style.blurSigma,
+              ),
+              child: decorated,
+            )
+          : decorated,
     );
 
     if (width != null || height != null) {

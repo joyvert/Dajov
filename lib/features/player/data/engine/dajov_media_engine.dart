@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dajov/core/platform/android_background_bridge.dart';
 import 'package:dajov/features/player/data/engine/local_stream_proxy.dart';
 import 'package:dajov/features/player/domain/entities/playback_enums.dart';
 import 'package:dajov/features/search/domain/entities/search_models.dart';
@@ -20,7 +21,18 @@ class DajovMediaEngine with WidgetsBindingObserver {
     if (_isMobileNative) {
       WidgetsBinding.instance.addObserver(this);
     }
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      AndroidBackgroundBridge.instance.nativeAudioLimiterActive
+          .addListener(_onNativeLimiterChanged);
+    }
     unawaited(_applyInitialAudioTuning());
+  }
+
+  double _lastRequestedVolume = 1.0;
+
+  void _onNativeLimiterChanged() {
+    if (_isDisposed) return;
+    unawaited(setVolume(_lastRequestedVolume));
   }
 
   Future<void> _setNativePropertySafe(
@@ -396,11 +408,19 @@ class DajovMediaEngine with WidgetsBindingObserver {
 
   Future<void> setVolume(double normalized0to1) async {
     final double clamped = normalized0to1.clamp(0.0, 1.0);
+    _lastRequestedVolume = clamped;
     if (_isDisposed) return;
-    // Ganancia balanceada por defecto (120 % máx. ≈ +1.6 dB) para sonar con
-    // fuerza en audífonos Bluetooth sin llegar a la saturación del 135-150 %.
-    final double effectivePercent =
-        kIsWeb ? clamped * 100.0 : (clamped * 120.0).clamp(0.0, 125.0);
+    final bool hasNativeLimiter = !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        AndroidBackgroundBridge.instance.nativeAudioLimiterActive.value;
+    // Si Android DynamicsProcessing/LoudnessEnhancer está activo, mantiene
+    // 100 % en mpv (el limitador nativo aporta +4.5 dB limpios sin clipping).
+    // Si no, aplica ganancia balanceada de 120 % en mpv.
+    final double effectivePercent = kIsWeb
+        ? clamped * 100.0
+        : (hasNativeLimiter
+            ? clamped * 100.0
+            : (clamped * 120.0).clamp(0.0, 125.0));
     await _player.setVolume(effectivePercent);
   }
 
@@ -430,6 +450,10 @@ class DajovMediaEngine with WidgetsBindingObserver {
     _loadEpoch++;
     if (_isMobileNative) {
       WidgetsBinding.instance.removeObserver(this);
+    }
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      AndroidBackgroundBridge.instance.nativeAudioLimiterActive
+          .removeListener(_onNativeLimiterChanged);
     }
     await _player.dispose();
     await LocalStreamProxy.instance.dispose();

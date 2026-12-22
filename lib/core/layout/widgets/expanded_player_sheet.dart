@@ -6,6 +6,7 @@ import 'package:dajov/app/navigation/navigation_provider.dart';
 import 'package:dajov/core/constants/app_durations.dart';
 import 'package:dajov/core/layout/widgets/track_artwork.dart';
 import 'package:dajov/core/layout/widgets/web_youtube_persistent_overlay.dart';
+import 'package:dajov/core/platform/android_background_bridge.dart';
 import 'package:dajov/core/theme/ambient_palette_provider.dart';
 import 'package:dajov/core/theme/dajov_colors.dart';
 import 'package:dajov/core/theme/dajov_glass.dart';
@@ -85,63 +86,73 @@ class ExpandedPlayerSheet extends ConsumerWidget {
             child: LayoutBuilder(
               builder: (BuildContext context, BoxConstraints constraints) {
                 final bool isWide = constraints.maxWidth >= 820;
-                return Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: isWide ? 40 : 20,
-                    vertical: 14,
-                  ),
-                  child: Column(
-                    children: <Widget>[
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onVerticalDragUpdate: onVerticalDragUpdate,
-                        onVerticalDragEnd: onVerticalDragEnd,
-                        child: _SheetTopBar(
-                          track: track,
-                          mode: playerState.mode,
-                          canUseVideo: playerState.canUseVideo,
-                          isPlayingOffline: playerState.isPlayingOffline,
-                          isSwitchingMode: playerState.isSwitchingMode,
-                          qualityLabel: playerState.videoQualityLabel,
-                          onCollapse: onCollapse,
-                          onToggleMode: () =>
-                              unawaited(notifier.togglePlaybackMode()),
-                        ),
+                return Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isWide ? 40 : 20,
+                        vertical: 14,
                       ),
-                      if (playerState.errorMessage != null) ...<Widget>[
-                        const SizedBox(height: 10),
-                        _ErrorRetryBanner(
-                          message: playerState.errorMessage!,
-                          onRetry: () =>
-                              unawaited(notifier.retryCurrentTrack()),
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      Expanded(
-                        child: isWide
-                            ? _WidePlayerBody(
-                                playerState: playerState,
-                                notifier: notifier,
-                                videoController: videoController,
-                                dedication: dedication,
-                                isLyricsOpen: isLyricsOpen,
-                                isInListenRoom: isInListenRoom,
-                                onToggleLyrics: onToggleLyrics,
-                                onOpenRooms: onOpenRooms,
-                              )
-                            : _CompactPlayerBody(
-                                playerState: playerState,
-                                notifier: notifier,
-                                videoController: videoController,
-                                dedication: dedication,
-                                isLyricsOpen: isLyricsOpen,
-                                isInListenRoom: isInListenRoom,
-                                onToggleLyrics: onToggleLyrics,
-                                onOpenRooms: onOpenRooms,
-                              ),
+                      child: Column(
+                        children: <Widget>[
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onVerticalDragUpdate: onVerticalDragUpdate,
+                            onVerticalDragEnd: onVerticalDragEnd,
+                            child: _SheetTopBar(
+                              track: track,
+                              mode: playerState.mode,
+                              canUseVideo: playerState.canUseVideo,
+                              isPlayingOffline: playerState.isPlayingOffline,
+                              isSwitchingMode: playerState.isSwitchingMode,
+                              qualityLabel: playerState.videoQualityLabel,
+                              onCollapse: onCollapse,
+                              onToggleMode: () =>
+                                  unawaited(notifier.togglePlaybackMode()),
+                            ),
+                          ),
+                          if (playerState.errorMessage != null) ...<Widget>[
+                            const SizedBox(height: 10),
+                            _ErrorRetryBanner(
+                              message: playerState.errorMessage!,
+                              onRetry: () =>
+                                  unawaited(notifier.retryCurrentTrack()),
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          Expanded(
+                            child: isWide
+                                ? _WidePlayerBody(
+                                    playerState: playerState,
+                                    notifier: notifier,
+                                    videoController: videoController,
+                                    dedication: dedication,
+                                    isLyricsOpen: isLyricsOpen,
+                                    isInListenRoom: isInListenRoom,
+                                    onToggleLyrics: onToggleLyrics,
+                                    onOpenRooms: onOpenRooms,
+                                  )
+                                : _CompactPlayerBody(
+                                    playerState: playerState,
+                                    notifier: notifier,
+                                    videoController: videoController,
+                                    dedication: dedication,
+                                    isLyricsOpen: isLyricsOpen,
+                                    isInListenRoom: isInListenRoom,
+                                    onToggleLyrics: onToggleLyrics,
+                                    onOpenRooms: onOpenRooms,
+                                  ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    Positioned(
+                      left: isWide ? 40 : 18,
+                      bottom: 14,
+                      child: const _HeadphonesConnectedBadge(),
+                    ),
+                  ],
                 );
               },
             ),
@@ -1453,6 +1464,46 @@ class _ExpandedControlsPanel extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _HeadphonesConnectedBadge extends StatelessWidget {
+  const _HeadphonesConnectedBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: ValueListenableBuilder<bool>(
+        valueListenable: AndroidBackgroundBridge.instance.headphonesConnected,
+        builder: (BuildContext context, bool connected, Widget? _) {
+          return AnimatedSwitcher(
+            duration: AppDurations.fast,
+            child: !connected
+                ? const SizedBox.shrink()
+                : Tooltip(
+                    key: const ValueKey<String>('headphones-on'),
+                    message: 'Audífonos conectados',
+                    child: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: DajovColors.cyan.withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: DajovColors.cyan.withValues(alpha: 0.45),
+                          width: 1,
+                        ),
+                      ),
+                      child: Icon(
+                        Icons.headphones_rounded,
+                        size: 16,
+                        color: DajovColors.cyanBright,
+                      ),
+                    ),
+                  ),
+          );
+        },
+      ),
     );
   }
 }

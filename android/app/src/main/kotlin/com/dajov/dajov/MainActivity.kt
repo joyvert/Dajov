@@ -6,8 +6,13 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.LoudnessEnhancer
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -34,11 +39,16 @@ class MainActivity : AudioServiceActivity() {
     private var hasAudioFocus = false
     private var wifiLock: WifiManager.WifiLock? = null
     private var noisyReceiverRegistered = false
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var dynamicsProcessing: DynamicsProcessing? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var nativeLimiterActive = false
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 hasAudioFocus = false
+                disableAndReleaseNativeAudioLimiter()
                 backgroundChannel?.invokeMethod("onAudioInterruption", "pause")
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
@@ -49,6 +59,7 @@ class MainActivity : AudioServiceActivity() {
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasAudioFocus = true
+                enableNativeAudioLimiter()
                 backgroundChannel?.invokeMethod("onAudioInterruption", "gain")
             }
         }
@@ -154,6 +165,15 @@ class MainActivity : AudioServiceActivity() {
                 "areNotificationsEnabled" -> {
                     result.success(areNotificationsEnabled())
                 }
+                "areHeadphonesConnected" -> {
+                    result.success(areHeadphonesConnected())
+                }
+                "isMeteredNetwork" -> {
+                    result.success(isMeteredNetwork())
+                }
+                "isNativeAudioLimiterActive" -> {
+                    result.success(nativeLimiterActive)
+                }
                 "openNotificationSettings" -> {
                     openNotificationSettings()
                     result.success(true)
@@ -199,6 +219,140 @@ class MainActivity : AudioServiceActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+        registerAudioDeviceMonitor()
+    }
+
+    private fun isMeteredNetwork(): Boolean {
+        return try {
+            val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.isActiveNetworkMetered ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun enableNativeAudioLimiter() {
+        try {
+            if (dynamicsProcessing != null) {
+                dynamicsProcessing?.enabled = true
+                nativeLimiterActive = true
+                backgroundChannel?.invokeMethod("onNativeLimiterChanged", true)
+                return
+            }
+            if (loudnessEnhancer != null) {
+                loudnessEnhancer?.enabled = true
+                nativeLimiterActive = true
+                backgroundChannel?.invokeMethod("onNativeLimiterChanged", true)
+                return
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val config = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    2,
+                    false, 0,
+                    false, 0,
+                    false, 0,
+                    true
+                ).build()
+                config.setInputGainAllChannelsTo(2.5f)
+                val limiter = DynamicsProcessing.Limiter(
+                    true,
+                    true,
+                    0,
+                    2.0f,
+                    65.0f,
+                    4.0f,
+                    -3.0f,
+                    2.0f
+                )
+                config.setLimiterAllChannelsTo(limiter)
+                val dp = DynamicsProcessing(0, 0, config)
+                dp.enabled = true
+                dynamicsProcessing = dp
+                nativeLimiterActive = true
+            } else {
+                val le = LoudnessEnhancer(0)
+                le.setTargetGain(350)
+                le.enabled = true
+                loudnessEnhancer = le
+                nativeLimiterActive = true
+            }
+            backgroundChannel?.invokeMethod("onNativeLimiterChanged", nativeLimiterActive)
+        } catch (_: Throwable) {
+            nativeLimiterActive = false
+            backgroundChannel?.invokeMethod("onNativeLimiterChanged", false)
+        }
+    }
+
+    private fun disableAndReleaseNativeAudioLimiter() {
+        try {
+            dynamicsProcessing?.enabled = false
+            dynamicsProcessing?.release()
+        } catch (_: Throwable) {
+        }
+        dynamicsProcessing = null
+
+        try {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+        } catch (_: Throwable) {
+        }
+        loudnessEnhancer = null
+
+        if (nativeLimiterActive) {
+            nativeLimiterActive = false
+            backgroundChannel?.invokeMethod("onNativeLimiterChanged", false)
+        }
+    }
+
+    private fun areHeadphonesConnected(): Boolean {
+        return try {
+            val manager = audioManager ?: (applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager).also {
+                audioManager = it
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                devices.any { dev ->
+                    when (dev.type) {
+                        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                        AudioDeviceInfo.TYPE_USB_HEADSET -> true
+                        26 /* AudioDeviceInfo.TYPE_BLE_HEADSET */ -> true
+                        else -> false
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                manager.isWiredHeadsetOn || manager.isBluetoothA2dpOn
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun registerAudioDeviceMonitor() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || audioDeviceCallback != null) return
+        try {
+            val manager = audioManager ?: (applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager).also {
+                audioManager = it
+            }
+            val mainHandler = Handler(Looper.getMainLooper())
+            val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    backgroundChannel?.invokeMethod("onHeadphonesChanged", areHeadphonesConnected())
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    backgroundChannel?.invokeMethod("onHeadphonesChanged", areHeadphonesConnected())
+                }
+            }
+            audioDeviceCallback = callback
+            manager.registerAudioDeviceCallback(callback, mainHandler)
+        } catch (_: Exception) {
         }
     }
 
@@ -299,9 +453,12 @@ class MainActivity : AudioServiceActivity() {
             }
         } catch (_: Exception) {
         }
+
+        enableNativeAudioLimiter()
     }
 
     private fun releasePlaybackLocksAndFocus() {
+        disableAndReleaseNativeAudioLimiter()
         try {
             if (noisyReceiverRegistered) {
                 applicationContext.unregisterReceiver(becomingNoisyReceiver)
@@ -333,6 +490,16 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        disableAndReleaseNativeAudioLimiter()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            audioDeviceCallback?.let { cb ->
+                try {
+                    audioManager?.unregisterAudioDeviceCallback(cb)
+                } catch (_: Exception) {
+                }
+            }
+            audioDeviceCallback = null
+        }
         if (!isChangingConfigurations && !hasAudioFocus) {
             releasePlaybackLocksAndFocus()
         }

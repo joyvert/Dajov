@@ -3,10 +3,16 @@
     "rooms": {
       "$roomCode": {
         ".read": "auth != null",
-        ".write": "auth != null",
+        ".write": "auth != null && ((!newData.exists() && data.child('hostId').val() == auth.uid) || (newData.exists() && (!data.exists() || newData.child('hostId').val() == data.child('hostId').val()) && newData.hasChildren(['hostId', 'track', 'isPlaying', 'positionMs'])))",
+        "participants": {
+          "$uid": {
+            ".write": "auth != null && ($uid === auth.uid || root.child('rooms').child($roomCode).child('hostId').val() === auth.uid)"
+          }
+        },
         "reactions": {
           "$reactionId": {
-            ".write": "auth != null"
+            ".write": "auth != null",
+            ".validate": "newData.hasChildren(['emoji', 'senderName']) && newData.child('emoji').isString() && newData.child('emoji').val().length <= 16 && newData.child('senderName').isString() && newData.child('senderName').val().length <= 64"
           }
         }
       }

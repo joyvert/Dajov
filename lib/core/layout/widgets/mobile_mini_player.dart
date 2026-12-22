@@ -50,7 +50,10 @@ class MobileMiniPlayer extends ConsumerWidget {
       onVerticalDragEnd: onVerticalDragEnd,
       child: DajovGlassContainer(
         height: AppBreakpoints.mobileMiniPlayerHeight,
-        style: GlassStyle.pill.copyWithBorderRadius(20),
+        style: GlassStyle.pill.copyWithStyle(
+          blurSigma: 0.0,
+          borderRadius: 20,
+        ),
         padding: const EdgeInsets.fromLTRB(10, 6, 8, 4),
         child: Column(
           children: <Widget>[
@@ -184,13 +187,16 @@ class MobileMiniPlayer extends ConsumerWidget {
 }
 
 extension on GlassStyle {
-  GlassStyle copyWithBorderRadius(double radius) {
+  GlassStyle copyWithStyle({
+    double? blurSigma,
+    required double borderRadius,
+  }) {
     return GlassStyle(
-      blurSigma: blurSigma,
+      blurSigma: blurSigma ?? this.blurSigma,
       tintColor: tintColor,
       borderColor: borderColor,
       borderWidth: borderWidth,
-      borderRadius: BorderRadius.circular(radius),
+      borderRadius: BorderRadius.circular(borderRadius),
       boxShadow: boxShadow,
     );
   }

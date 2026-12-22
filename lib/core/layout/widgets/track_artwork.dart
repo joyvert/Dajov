@@ -35,12 +35,17 @@ class TrackArtwork extends StatelessWidget {
     );
 
     final String? url = track.artworkUrl;
+    final int cachePx = (size * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(64, 720);
     final Widget imageContent = url == null || url.isEmpty
         ? fallbackArtwork
         : CachedNetworkImage(
             imageUrl: url,
             width: size,
             height: size,
+            memCacheWidth: cachePx,
+            memCacheHeight: cachePx,
             fit: BoxFit.cover,
             placeholder: (_, __) => fallbackArtwork,
             errorWidget: (_, __, ___) => fallbackArtwork,

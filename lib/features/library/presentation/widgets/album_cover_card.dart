@@ -114,6 +114,8 @@ class AlbumArtThumbnail extends StatelessWidget {
                 imageUrl: coverUrl,
                 width: size,
                 height: size,
+                memCacheWidth: cachePx,
+                memCacheHeight: cachePx,
                 fit: BoxFit.cover,
                 placeholder: (_, __) => fallback,
                 errorWidget: (_, __, ___) => fallback,
