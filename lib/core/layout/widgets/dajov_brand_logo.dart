@@ -98,7 +98,7 @@ class _DajovLogoPainter extends CustomPainter {
     final Offset center = Offset(w * 0.46, h * 0.5);
 
     final Paint prismPaint = Paint()
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[DajovColors.cyanBright, DajovColors.cyanDeep],

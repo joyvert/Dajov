@@ -136,7 +136,7 @@ class MobileMiniPlayer extends ConsumerWidget {
                     visualDensity: VisualDensity.compact,
                     onPressed: () => unawaited(notifier.togglePlayPause()),
                     icon: isBusy
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 20,
                             height: 20,
                             child: CircularProgressIndicator(
@@ -173,7 +173,7 @@ class MobileMiniPlayer extends ConsumerWidget {
                 backgroundColor:
                     DajovColors.textPrimary.withValues(alpha: 0.12),
                 valueColor:
-                    const AlwaysStoppedAnimation<Color>(DajovColors.cyan),
+                    AlwaysStoppedAnimation<Color>(DajovColors.cyan),
               ),
             ),
           ],

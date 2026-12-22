@@ -132,7 +132,7 @@ class _LavaWelcomeCardState extends State<LavaWelcomeCard>
                               Container(
                                 width: 7,
                                 height: 7,
-                                decoration: const BoxDecoration(
+                                decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: DajovColors.cyan,
                                 ),

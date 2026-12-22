@@ -1,21 +1,30 @@
+import 'package:dajov/core/theme/app_theme_provider.dart';
 import 'package:flutter/painting.dart';
 
 abstract final class DajovColors {
-  // Paleta principal: Naranja Eléctrico + Negro Profundo
-  static const Color cyan = Color(0xFFFF5E00);
-  static const Color cyanBright = Color(0xFFFF9248);
-  static const Color cyanDeep = Color(0xFFD94400);
+  static DajovThemePreset _activePreset = DajovThemePreset.electricOrange;
+
+  static DajovThemePreset get activePreset => _activePreset;
+
+  static void applyPreset(DajovThemePreset preset) {
+    _activePreset = preset;
+  }
+
+  // Paleta dinámica según el tema elegido por el usuario
+  static Color get cyan => _activePreset.primary;
+  static Color get cyanBright => _activePreset.bright;
+  static Color get cyanDeep => _activePreset.deep;
+  static Color get petrolHighlight => _activePreset.highlight;
+  static Color get glassBorder => _activePreset.glassBorder;
 
   static const Color petrol = Color(0xFF101013);
   static const Color petrolElevated = Color(0xFF18171C);
-  static const Color petrolHighlight = Color(0xFF281F1B);
   static const Color petrolDark = Color(0xFF08080A);
   static const Color canvas = Color(0xFF030304);
 
   // Superficies translúcidas y bordes Glassmorphism
   static const Color glassFill = Color(0xCC0D0C0F);
   static const Color glassFillStrong = Color(0xEC060608);
-  static const Color glassBorder = Color(0x42FF5E00);
   static const Color hairlineBorder = Color(0x1AFFFFFF);
 
   // Tipografía
@@ -28,17 +37,17 @@ abstract final class DajovColors {
   static const Color warning = Color(0xFFFFC857);
   static const Color error = Color(0xFFFF4D6A);
 
-  static const LinearGradient brandGradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: <Color>[cyan, petrol],
-  );
+  static LinearGradient get brandGradient => LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[cyan, petrol],
+      );
 
-  static const LinearGradient cyanGlowGradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: <Color>[cyanBright, cyan],
-  );
+  static LinearGradient get cyanGlowGradient => LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[cyanBright, cyan],
+      );
 
   static LinearGradient ambientCanvasGradient({
     required Color dominant,

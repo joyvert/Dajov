@@ -110,8 +110,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       if (searchState.isLoadingSuggestions)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 8),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
                           child: SizedBox(
                             width: 16,
                             height: 16,
@@ -133,7 +133,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       IconButton(
                         tooltip: 'Buscar',
                         onPressed: () => _triggerSearch(_queryController.text),
-                        icon: const Icon(
+                        icon: Icon(
                           Icons.arrow_forward_rounded,
                           color: DajovColors.cyan,
                         ),
@@ -211,13 +211,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
 
     if (searchState.isSearching) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             CircularProgressIndicator(color: DajovColors.cyan),
-            SizedBox(height: 14),
-            Text('Buscando pistas y videoclips HD...'),
+            const SizedBox(height: 14),
+            const Text('Buscando pistas y videoclips HD...'),
           ],
         ),
       );
@@ -288,7 +288,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const Icon(
+              Icon(
                 Icons.search_off_rounded,
                 size: 40,
                 color: DajovColors.cyan,
@@ -365,7 +365,7 @@ class _SourceModeBadge extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              const Icon(
+              Icon(
                 Icons.hub_outlined,
                 size: 15,
                 color: DajovColors.cyan,
@@ -431,7 +431,7 @@ class _IdleSearchView extends StatelessWidget {
             children: recentSearches.map((String term) {
               return InputChip(
                 label: Text(term),
-                avatar: const Icon(
+                avatar: Icon(
                   Icons.history_rounded,
                   size: 16,
                   color: DajovColors.cyan,
@@ -535,7 +535,7 @@ class _SearchResultTile extends StatelessWidget {
               IconButton(
                 tooltip: 'Abrir en Video HD',
                 onPressed: onPlayVideo,
-                icon: const Icon(
+                icon: Icon(
                   Icons.videocam_rounded,
                   size: 22,
                   color: DajovColors.cyan,

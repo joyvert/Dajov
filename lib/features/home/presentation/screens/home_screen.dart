@@ -446,7 +446,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                           .loadMore(),
                                     ),
                             icon: recState.isLoadingMore
-                                ? const SizedBox(
+                                ? SizedBox(
                                     width: 15,
                                     height: 15,
                                     child: CircularProgressIndicator(
@@ -554,7 +554,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                           .loadMore(),
                                     ),
                             icon: recState.isLoadingMore
-                                ? const SizedBox(
+                                ? SizedBox(
                                     width: 14,
                                     height: 14,
                                     child: CircularProgressIndicator(
@@ -756,7 +756,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                         .loadMore(),
                                   ),
                           icon: recState.isLoadingMore
-                              ? const SizedBox(
+                              ? SizedBox(
                                   width: 15,
                                   height: 15,
                                   child: CircularProgressIndicator(
@@ -1387,7 +1387,7 @@ class _QuickShortcutTile extends StatelessWidget {
               visualDensity: VisualDensity.compact,
               tooltip: 'Reproducir',
               onPressed: onPlay,
-              icon: const Icon(
+              icon: Icon(
                 Icons.play_circle_fill_rounded,
                 color: DajovColors.cyan,
                 size: 28,
@@ -1438,7 +1438,7 @@ class _CreateAlbumCard extends StatelessWidget {
                   ],
                 ),
               ),
-              child: const Center(
+              child: Center(
                 child: Icon(
                   Icons.add_rounded,
                   size: 46,
@@ -1518,8 +1518,8 @@ class _RecentTrackCard extends StatelessWidget {
                     child: InkWell(
                       onTap: onAddToAlbum,
                       borderRadius: BorderRadius.circular(16),
-                      child: const Padding(
-                        padding: EdgeInsets.all(5),
+                      child: Padding(
+                        padding: const EdgeInsets.all(5),
                         child: Icon(
                           Icons.playlist_add_rounded,
                           size: 18,
@@ -1535,7 +1535,7 @@ class _RecentTrackCard extends StatelessWidget {
                     right: 8,
                     child: Container(
                       padding: const EdgeInsets.all(6),
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: DajovColors.cyan,
                       ),
@@ -1622,8 +1622,8 @@ class _MobileSongGridCard extends StatelessWidget {
                         child: InkWell(
                           onTap: onAddToAlbum,
                           borderRadius: BorderRadius.circular(14),
-                          child: const Padding(
-                            padding: EdgeInsets.all(5),
+                          child: Padding(
+                            padding: const EdgeInsets.all(5),
                             child: Icon(
                               Icons.playlist_add_rounded,
                               size: 16,
@@ -1799,7 +1799,7 @@ class _GenreDiscoveryHeader extends StatelessWidget {
             ),
             onPressed: onRefreshFresh,
             icon: isRefreshing
-                ? const SizedBox(
+                ? SizedBox(
                     width: 14,
                     height: 14,
                     child: CircularProgressIndicator(
@@ -1835,7 +1835,7 @@ class _LoadingSongGridPlaceholder extends StatelessWidget {
                 borderRadius: BorderRadius.circular(10),
               ),
               alignment: Alignment.center,
-              child: const SizedBox(
+              child: SizedBox(
                 width: 22,
                 height: 22,
                 child: CircularProgressIndicator(

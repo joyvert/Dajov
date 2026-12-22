@@ -319,7 +319,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         padding: const EdgeInsets.all(20),
                         child: Row(
                           children: <Widget>[
-                            const Icon(
+                            Icon(
                               Icons.library_add_rounded,
                               color: DajovColors.cyan,
                               size: 28,
@@ -410,7 +410,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           )
                               ? 'Offline listo'
                               : 'Descargar',
-                          style: const TextStyle(color: DajovColors.cyanBright),
+                          style: TextStyle(color: DajovColors.cyanBright),
                         ),
                       ),
                     const SizedBox(width: 4),
@@ -476,7 +476,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               alignment: Alignment.center,
-                              child: const Icon(
+                              child: Icon(
                                 Icons.favorite_rounded,
                                 color: DajovColors.cyan,
                                 size: 22,
@@ -704,7 +704,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                                           );
                                                     }
                                                   }()),
-                                                  icon: const Icon(
+                                                  icon: Icon(
                                                     Icons.favorite_rounded,
                                                     color: DajovColors.cyan,
                                                   ),
@@ -737,7 +737,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         padding: const EdgeInsets.all(20),
                         child: Row(
                           children: <Widget>[
-                            const Icon(
+                            Icon(
                               Icons.auto_awesome_rounded,
                               color: DajovColors.cyan,
                               size: 26,
@@ -834,7 +834,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                               .read(playerUiProvider.notifier)
                                               .selectTrack(matchedTrack),
                                         ),
-                                        icon: const Icon(
+                                        icon: Icon(
                                           Icons.play_circle_fill_rounded,
                                           color: DajovColors.cyanBright,
                                           size: 26,
@@ -1019,7 +1019,7 @@ class _SummaryStatCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Icon(
+                Icon(
                   Icons.chevron_right_rounded,
                   size: 18,
                   color: DajovColors.cyanBright,

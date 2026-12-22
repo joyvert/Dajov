@@ -513,7 +513,7 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                                   Container(
                                     width: 24,
                                     height: 24,
-                                    decoration: const BoxDecoration(
+                                    decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       gradient: DajovColors.cyanGlowGradient,
                                     ),
@@ -755,7 +755,7 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: <Widget>[
-                                  const Icon(
+                                  Icon(
                                     Icons.music_note_rounded,
                                     size: 36,
                                     color: DajovColors.cyan,
@@ -868,7 +868,7 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                                               Row(
                                                 children: <Widget>[
                                                   if (isTrackDownloaded) ...<Widget>[
-                                                    const Icon(
+                                                    Icon(
                                                       Icons
                                                           .download_for_offline_rounded,
                                                       size: 14,
@@ -895,7 +895,7 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                                                             BorderRadius
                                                                 .circular(4),
                                                       ),
-                                                      child: const Text(
+                                                      child: Text(
                                                         'Video',
                                                         style: TextStyle(
                                                           color: DajovColors
@@ -929,8 +929,8 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                                           ),
                                         ),
                                         if (isCurrent && isPlaying)
-                                          const Padding(
-                                            padding: EdgeInsets.only(right: 4),
+                                          Padding(
+                                            padding: const EdgeInsets.only(right: 4),
                                             child: Icon(
                                               Icons.equalizer_rounded,
                                               size: 18,
@@ -1022,7 +1022,7 @@ class _AlbumDetailScreenState extends ConsumerState<_AlbumDetailScreen> {
                                                   )
                                                   .setPlayerExpanded(true);
                                             },
-                                            icon: const Icon(
+                                            icon: Icon(
                                               Icons.videocam_rounded,
                                               size: 19,
                                               color: DajovColors.cyan,

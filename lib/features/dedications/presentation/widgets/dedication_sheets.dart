@@ -78,7 +78,7 @@ class _DedicationViewerSheet extends ConsumerWidget {
               DajovColors.canvas,
             ],
           ),
-          border: const Border(
+          border: Border(
             top: BorderSide(color: DajovColors.cyan, width: 1.2),
           ),
         ),
@@ -202,7 +202,7 @@ class _DedicationViewerSheet extends ConsumerWidget {
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           foregroundColor: DajovColors.cyanBright,
-                          side: const BorderSide(color: DajovColors.cyan),
+                          side: BorderSide(color: DajovColors.cyan),
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -394,7 +394,7 @@ class _DedicationEditorSheetState
       child: ClipRRect(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         child: DecoratedBox(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             color: DajovColors.petrolDark,
             border: Border(top: BorderSide(color: DajovColors.glassBorder)),
           ),

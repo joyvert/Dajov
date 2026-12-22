@@ -8,7 +8,7 @@ class GlassStyle {
   const GlassStyle({
     this.blurSigma = 18.0,
     this.tintColor = DajovColors.glassFill,
-    this.borderColor = DajovColors.glassBorder,
+    this.borderColor,
     this.borderWidth = 1.0,
     this.borderRadius = const BorderRadius.all(Radius.circular(20)),
     this.boxShadow = const <BoxShadow>[
@@ -23,7 +23,6 @@ class GlassStyle {
   static const GlassStyle panel = GlassStyle(
     blurSigma: 18.0,
     tintColor: DajovColors.glassFill,
-    borderColor: DajovColors.glassBorder,
     borderWidth: 1.0,
     borderRadius: BorderRadius.all(Radius.circular(20)),
   );
@@ -31,7 +30,6 @@ class GlassStyle {
   static const GlassStyle pill = GlassStyle(
     blurSigma: 22.0,
     tintColor: DajovColors.glassFillStrong,
-    borderColor: DajovColors.glassBorder,
     borderWidth: 1.0,
     borderRadius: BorderRadius.all(Radius.circular(28)),
   );
@@ -53,10 +51,12 @@ class GlassStyle {
 
   final double blurSigma;
   final Color tintColor;
-  final Color borderColor;
+  final Color? borderColor;
   final double borderWidth;
   final BorderRadius borderRadius;
   final List<BoxShadow> boxShadow;
+
+  Color get resolvedBorderColor => borderColor ?? DajovColors.glassBorder;
 }
 
 class DajovGlassContainer extends StatelessWidget {
@@ -113,7 +113,7 @@ class DajovGlassContainer extends StatelessWidget {
             color: style.tintColor,
             borderRadius: style.borderRadius,
             border: Border.all(
-              color: style.borderColor,
+              color: style.resolvedBorderColor,
               width: style.borderWidth,
             ),
             boxShadow: style.boxShadow,

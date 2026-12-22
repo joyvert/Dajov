@@ -225,7 +225,12 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     final DajovMediaEngine? engine = ref.watch(mediaEngineProvider);
     final DajovAudioHandler? audioHandler = ref.watch(audioHandlerProvider);
 
-    _bindEngine(engine, audioHandler);
+    _bindEngine(
+      engine,
+      audioHandler,
+      initialVolume: 1.0,
+      initialLoudnessBoost: true,
+    );
     _bindWebYouTubePoller();
     unawaited(_loadAudioPreferences());
 
@@ -320,8 +325,10 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
   void _bindEngine(
     DajovMediaEngine? engine,
-    DajovAudioHandler? audioHandler,
-  ) {
+    DajovAudioHandler? audioHandler, {
+    required double initialVolume,
+    required bool initialLoudnessBoost,
+  }) {
     for (final StreamSubscription<dynamic> sub in _engineSubscriptions) {
       unawaited(sub.cancel());
     }
@@ -334,8 +341,8 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
     if (engine == null) return;
 
-    unawaited(engine.setVolume(state.volume));
-    unawaited(engine.setAudioLoudnessBoost(state.isLoudnessBoostEnabled));
+    unawaited(engine.setVolume(initialVolume));
+    unawaited(engine.setAudioLoudnessBoost(initialLoudnessBoost));
 
     _engineSubscriptions.add(
       engine.playingStream.listen((bool playing) {

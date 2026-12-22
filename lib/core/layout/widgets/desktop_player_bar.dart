@@ -138,7 +138,7 @@ class _TrackMetadataSection extends StatelessWidget {
                                   ),
                                 ),
                                 borderRadius: BorderRadius.circular(10),
-                                child: const Icon(
+                                child: Icon(
                                   Icons.auto_awesome_rounded,
                                   size: 15,
                                   color: DajovColors.cyan,
@@ -442,7 +442,7 @@ class _RightUtilitySection extends ConsumerWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         if (isSwitchingMode)
-                          const SizedBox(
+                          SizedBox(
                             width: 14,
                             height: 14,
                             child: CircularProgressIndicator(

@@ -126,7 +126,7 @@ class DesktopSidebar extends ConsumerWidget {
                       visualDensity: VisualDensity.compact,
                       onPressed: () =>
                           unawaited(showCreateAlbumDialog(context)),
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.add_rounded,
                         size: 20,
                         color: DajovColors.cyanBright,
@@ -413,7 +413,7 @@ class _SidebarNavItem extends StatelessWidget {
                   Container(
                     width: 6,
                     height: 6,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       color: DajovColors.cyan,
                       shape: BoxShape.circle,
                     ),

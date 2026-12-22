@@ -22,15 +22,15 @@ class DajovThemeExtension extends ThemeExtension<DajovThemeExtension> {
   final Color glassDockTint;
   final Color glassBorder;
 
-  static const DajovThemeExtension dark = DajovThemeExtension(
-    canvasColor: DajovColors.canvas,
-    petrolSurface: DajovColors.petrol,
-    petrolElevated: DajovColors.petrolElevated,
-    cyanAccent: DajovColors.cyan,
-    glassPanelTint: DajovColors.glassFill,
-    glassDockTint: DajovColors.glassFillStrong,
-    glassBorder: DajovColors.glassBorder,
-  );
+  static DajovThemeExtension get dark => DajovThemeExtension(
+        canvasColor: DajovColors.canvas,
+        petrolSurface: DajovColors.petrol,
+        petrolElevated: DajovColors.petrolElevated,
+        cyanAccent: DajovColors.cyan,
+        glassPanelTint: DajovColors.glassFill,
+        glassDockTint: DajovColors.glassFillStrong,
+        glassBorder: DajovColors.glassBorder,
+      );
 
   @override
   DajovThemeExtension copyWith({
@@ -79,7 +79,7 @@ class DajovThemeExtension extends ThemeExtension<DajovThemeExtension> {
 
 abstract final class DajovTheme {
   static ThemeData get dark {
-    const ColorScheme scheme = ColorScheme.dark(
+    final ColorScheme scheme = ColorScheme.dark(
       primary: DajovColors.cyan,
       onPrimary: DajovColors.petrolDark,
       primaryContainer: DajovColors.petrolElevated,
@@ -109,20 +109,20 @@ abstract final class DajovTheme {
         color: DajovColors.textPrimary,
         size: 22,
       ),
-      cardTheme: const CardThemeData(
+      cardTheme: CardThemeData(
         color: DajovColors.petrol,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(20)),
+          borderRadius: const BorderRadius.all(Radius.circular(20)),
           side: BorderSide(color: DajovColors.glassBorder),
         ),
       ),
-      dialogTheme: const DialogThemeData(
+      dialogTheme: DialogThemeData(
         backgroundColor: DajovColors.petrolDark,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(24)),
+          borderRadius: const BorderRadius.all(Radius.circular(24)),
           side: BorderSide(color: DajovColors.glassBorder),
         ),
       ),
@@ -150,7 +150,7 @@ abstract final class DajovTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: DajovColors.cyan, width: 1.4),
+          borderSide: BorderSide(color: DajovColors.cyan, width: 1.4),
         ),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 16,
@@ -180,7 +180,7 @@ abstract final class DajovTheme {
           color: DajovColors.textPrimary,
         ),
       ),
-      extensions: const <ThemeExtension<dynamic>>[
+      extensions: <ThemeExtension<dynamic>>[
         DajovThemeExtension.dark,
       ],
     );

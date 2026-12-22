@@ -4,13 +4,13 @@ import 'dart:convert';
 import 'package:dajov/app/navigation/app_destination.dart';
 import 'package:dajov/app/navigation/navigation_provider.dart';
 import 'package:dajov/core/platform/android_background_bridge.dart';
+import 'package:dajov/core/theme/app_theme_provider.dart';
 import 'package:dajov/core/theme/dajov_colors.dart';
 import 'package:dajov/core/theme/dajov_glass.dart';
 import 'package:dajov/core/update/app_update_provider.dart';
 import 'package:dajov/features/dedications/domain/entities/track_dedication.dart';
 import 'package:dajov/features/dedications/presentation/providers/dedications_provider.dart';
 import 'package:dajov/features/library/presentation/providers/albums_provider.dart';
-import 'package:dajov/features/offline/presentation/providers/offline_downloads_provider.dart';
 import 'package:dajov/features/player/presentation/providers/player_ui_provider.dart';
 import 'package:dajov/features/profile/domain/entities/dajov_user_profile.dart';
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
@@ -271,70 +271,149 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
     }
   }
 
-  String _formatBytes(int bytes) {
-    if (bytes <= 0) return '0 MB';
-    final double mb = bytes / (1024 * 1024);
-    if (mb < 1) {
-      return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    }
-    return '${mb.toStringAsFixed(1)} MB';
-  }
-
-  Future<void> _confirmClearOfflineDownloads(
-    OfflineDownloadsState offlineState,
-  ) async {
-    if (offlineState.downloadedTracks.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: DajovColors.petrolElevated,
-          content: Text(
-            'Aún no tienes canciones descargadas en este dispositivo.',
-            style: TextStyle(color: DajovColors.textPrimary),
-          ),
-        ),
-      );
-      return;
-    }
-
-    final bool? confirmed = await showDialog<bool>(
+  Future<void> _openThemeColorPicker(DajovThemePreset currentPreset) async {
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          title: const Text('Limpiar descargas offline'),
-          content: Text(
-            'Se eliminarán ${offlineState.downloadedTracks.length} canciones locales (${_formatBytes(offlineState.totalBytes)}) de este dispositivo. Tus álbumes y favoritas seguirán intactos en tu cuenta.',
-          ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancelar'),
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext sheetContext) {
+        return ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: DajovColors.petrolDark,
+              border: Border(top: BorderSide(color: DajovColors.glassBorder)),
             ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: DajovColors.error,
-                foregroundColor: DajovColors.textPrimary,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color:
+                              DajovColors.textPrimary.withValues(alpha: 0.28),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Tema de color de Dajov',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Personaliza el color principal de toda la plataforma',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: DajovColors.textSecondary,
+                          ),
+                    ),
+                    const SizedBox(height: 18),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: DajovThemePreset.values
+                          .map((DajovThemePreset preset) {
+                        final bool selected = preset == currentPreset;
+                        return InkWell(
+                          onTap: () async {
+                            await ref
+                                .read(appThemeProvider.notifier)
+                                .selectPreset(preset);
+                            if (sheetContext.mounted) {
+                              Navigator.of(sheetContext).pop();
+                            }
+                          },
+                          borderRadius: BorderRadius.circular(16),
+                          child: Container(
+                            width: 156,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 11,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? preset.primary.withValues(alpha: 0.16)
+                                  : DajovColors.petrolElevated
+                                      .withValues(alpha: 0.68),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: selected
+                                    ? preset.primary
+                                    : DajovColors.hairlineBorder,
+                                width: selected ? 1.5 : 1.0,
+                              ),
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                Container(
+                                  width: 24,
+                                  height: 24,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: <Color>[
+                                        preset.bright,
+                                        preset.primary,
+                                      ],
+                                    ),
+                                    boxShadow: <BoxShadow>[
+                                      BoxShadow(
+                                        color: preset.primary
+                                            .withValues(alpha: 0.45),
+                                        blurRadius: 8,
+                                      ),
+                                    ],
+                                  ),
+                                  child: selected
+                                      ? const Icon(
+                                          Icons.check_rounded,
+                                          size: 14,
+                                          color: DajovColors.petrolDark,
+                                        )
+                                      : null,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    preset.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelMedium
+                                        ?.copyWith(
+                                          color: DajovColors.textPrimary,
+                                          fontWeight: selected
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                        ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(growable: false),
+                    ),
+                  ],
+                ),
               ),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Liberar espacio'),
             ),
-          ],
+          ),
         );
       },
     );
-
-    if (confirmed == true && mounted) {
-      await ref.read(offlineDownloadsProvider.notifier).clearAllDownloads();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: DajovColors.petrolElevated,
-          content: Text(
-            'Descargas offline eliminadas.',
-            style: TextStyle(color: DajovColors.textPrimary),
-          ),
-        ),
-      );
-    }
   }
 
   @override
@@ -351,29 +430,19 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
       dedicationsProvider
           .select((Map<String, TrackDedication> map) => map.length),
     );
-    final PlaybackMode currentMode = ref.watch(
-      playerUiProvider.select((PlayerUiState s) => s.mode),
-    );
-    final bool canUseVideo = ref.watch(
-      playerUiProvider.select((PlayerUiState s) => s.canUseVideo),
-    );
-    final bool isPlayingOffline = ref.watch(
-      playerUiProvider.select((PlayerUiState s) => s.isPlayingOffline),
-    );
     final bool isLoudnessBoost = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.isLoudnessBoostEnabled),
     );
     final double currentVolume = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.volume),
     );
+    final DajovThemePreset activeTheme = ref.watch(appThemeProvider);
     final AppUpdateState updateState = ref.watch(appUpdateProvider);
-    final OfflineDownloadsState offlineState =
-        ref.watch(offlineDownloadsProvider);
 
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       child: DecoratedBox(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: DajovColors.petrolDark,
           border: Border(top: BorderSide(color: DajovColors.glassBorder)),
         ),
@@ -604,22 +673,22 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   const SizedBox(height: 8),
                 ],
                 _AccountOptionTile(
-                  icon: currentMode == PlaybackMode.video
-                      ? Icons.videocam_rounded
-                      : Icons.music_note_rounded,
-                  title: 'Modo de reproducción',
-                  subtitle: isPlayingOffline
-                      ? 'Solo Audio HQ disponible sin conexión'
-                      : (currentMode == PlaybackMode.video
-                          ? 'Activo: Video HD • Toca para cambiar a Audio'
-                          : 'Activo: Audio HQ • Toca para cambiar a Video HD'),
-                  onTap: canUseVideo
-                      ? () => unawaited(
-                            ref
-                                .read(playerUiProvider.notifier)
-                                .togglePlaybackMode(),
-                          )
-                      : () {},
+                  icon: Icons.palette_rounded,
+                  title: 'Tema de color',
+                  subtitle: 'Actual: ${activeTheme.label} • Toca para cambiar',
+                  trailing: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[activeTheme.bright, activeTheme.primary],
+                      ),
+                    ),
+                  ),
+                  onTap: () => unawaited(_openThemeColorPicker(activeTheme)),
                 ),
                 if (!kIsWeb) ...<Widget>[
                   const SizedBox(height: 8),
@@ -684,19 +753,6 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   onTap: () => unawaited(showAppUpdateDialog(context)),
                 ),
                 const SizedBox(height: 8),
-                if (!kIsWeb) ...<Widget>[
-                  _AccountOptionTile(
-                    icon: Icons.offline_pin_rounded,
-                    title: 'Almacenamiento offline',
-                    subtitle: offlineState.downloadedTracks.isEmpty
-                        ? 'Sin descargas locales • Descarga álbumes para oír sin internet'
-                        : '${offlineState.downloadedTracks.length} canciones • ${_formatBytes(offlineState.totalBytes)} en este dispositivo',
-                    onTap: () => unawaited(
-                      _confirmClearOfflineDownloads(offlineState),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
                 if (!kIsWeb &&
                     defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
                   _AccountOptionTile(
@@ -809,7 +865,7 @@ class _ProfileStatPill extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 2),
-                    const Icon(
+                    Icon(
                       Icons.chevron_right_rounded,
                       size: 13,
                       color: DajovColors.cyanBright,
@@ -945,7 +1001,7 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
               color: DajovColors.cyan.withValues(alpha: 0.18),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Icon(
+            child: Icon(
               Icons.system_update_rounded,
               color: DajovColors.cyanBright,
               size: 20,
@@ -970,7 +1026,7 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
               ),
               child: Row(
                 children: <Widget>[
-                  const Icon(
+                  Icon(
                     Icons.verified_rounded,
                     color: DajovColors.cyanBright,
                     size: 20,
@@ -989,13 +1045,13 @@ class _AppUpdateDialogState extends ConsumerState<_AppUpdateDialog> {
             ),
             const SizedBox(height: 14),
             if (state.isChecking)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Column(
                   children: <Widget>[
                     CircularProgressIndicator(color: DajovColors.cyan),
-                    SizedBox(height: 12),
-                    Text('Buscando nuevas versiones...'),
+                    const SizedBox(height: 12),
+                    const Text('Buscando nuevas versiones...'),
                   ],
                 ),
               )

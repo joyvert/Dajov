@@ -120,11 +120,11 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
-          title: const Row(
+          title: Row(
             children: <Widget>[
               Icon(Icons.lyrics_outlined, color: DajovColors.cyan),
-              SizedBox(width: 10),
-              Expanded(child: Text('Buscar letra en LRCLIB')),
+              const SizedBox(width: 10),
+              const Expanded(child: Text('Buscar letra en LRCLIB')),
             ],
           ),
           content: TextField(
@@ -227,13 +227,13 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
   }) {
     if (lyricsState.status == LyricsLoadStatus.loading ||
         lyricsState.status == LyricsLoadStatus.idle) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             CircularProgressIndicator(color: DajovColors.cyan),
-            SizedBox(height: 14),
-            Text('Sincronizando letras desde LRCLIB...'),
+            const SizedBox(height: 14),
+            const Text('Sincronizando letras desde LRCLIB...'),
           ],
         ),
       );
@@ -279,7 +279,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const Icon(
+            Icon(
               Icons.lyrics_outlined,
               size: 40,
               color: DajovColors.cyan,
@@ -300,7 +300,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: DajovColors.cyanBright,
-                side: const BorderSide(color: DajovColors.cyan),
+                side: BorderSide(color: DajovColors.cyan),
               ),
               onPressed: () => unawaited(_openManualSearchDialog(track)),
               icon: const Icon(Icons.search_rounded, size: 18),
@@ -326,7 +326,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   color: DajovColors.cyan.withValues(alpha: 0.45),
                 ),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.music_note_rounded,
                 size: 32,
                 color: DajovColors.cyanBright,
@@ -493,7 +493,7 @@ class _LyricsHeaderBar extends StatelessWidget {
 
     return Row(
       children: <Widget>[
-        const Icon(
+        Icon(
           Icons.lyrics_rounded,
           size: 18,
           color: DajovColors.cyanBright,

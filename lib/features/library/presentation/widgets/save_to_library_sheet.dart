@@ -93,8 +93,8 @@ class _SaveToLibrarySheet extends ConsumerWidget {
         child: ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
           child: DecoratedBox(
-            decoration: const BoxDecoration(
-              color: Color(0xFF141418),
+            decoration: BoxDecoration(
+              color: const Color(0xFF141418),
               border: Border(
                 top: BorderSide(color: DajovColors.glassBorder),
               ),
@@ -154,7 +154,7 @@ class _SaveToLibrarySheet extends ConsumerWidget {
                       ],
                     ),
                   ),
-                  const Divider(
+                  Divider(
                     height: 1,
                     color: DajovColors.glassBorder,
                   ),
@@ -169,13 +169,13 @@ class _SaveToLibrarySheet extends ConsumerWidget {
                             height: 50,
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(8),
-                              gradient: const LinearGradient(
+                              gradient: LinearGradient(
                                 begin: Alignment.topLeft,
                                 end: Alignment.bottomRight,
                                 colors: <Color>[
-                                  Color(0xFFFF9248),
+                                  const Color(0xFFFF9248),
                                   DajovColors.cyan,
-                                  Color(0xFF9E2B0E),
+                                  const Color(0xFF9E2B0E),
                                 ],
                               ),
                             ),
@@ -368,9 +368,9 @@ class _SavedCollectionTile extends StatelessWidget {
                 transitionBuilder: (Widget child, Animation<double> anim) =>
                     ScaleTransition(scale: anim, child: child),
                 child: isSelected
-                    ? const Icon(
+                    ? Icon(
                         Icons.check_circle_rounded,
-                        key: ValueKey<bool>(true),
+                        key: const ValueKey<bool>(true),
                         color: DajovColors.cyan,
                         size: 28,
                       )

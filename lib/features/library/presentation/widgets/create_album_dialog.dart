@@ -459,7 +459,7 @@ class _CoverPickerRow extends StatelessWidget {
                     if (isPicking)
                       ColoredBox(
                         color: DajovColors.canvas.withValues(alpha: 0.6),
-                        child: const Center(
+                        child: Center(
                           child: SizedBox(
                             width: 26,
                             height: 26,

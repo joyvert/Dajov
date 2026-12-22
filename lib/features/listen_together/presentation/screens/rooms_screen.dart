@@ -373,7 +373,7 @@ class _RoomLobbyCards extends StatelessWidget {
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(color: DajovColors.glassBorder),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.vpn_key_outlined,
                         color: DajovColors.cyanBright,
                       ),
@@ -405,7 +405,7 @@ class _RoomLobbyCards extends StatelessWidget {
                         OutlinedButton(
                           style: OutlinedButton.styleFrom(
                             foregroundColor: DajovColors.cyanBright,
-                            side: const BorderSide(color: DajovColors.cyan),
+                            side: BorderSide(color: DajovColors.cyan),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 16,
                               vertical: 15,
@@ -511,7 +511,7 @@ class _ActiveRoomDashboard extends ConsumerWidget {
                             tooltip: 'Copiar código',
                             visualDensity: VisualDensity.compact,
                             onPressed: onCopyCode,
-                            icon: const Icon(
+                            icon: Icon(
                               Icons.copy_rounded,
                               size: 18,
                               color: DajovColors.cyan,

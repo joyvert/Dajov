@@ -13,7 +13,7 @@ class AmbientPalette {
     required this.surfaceTint,
   });
 
-  static const AmbientPalette dajovDefault = AmbientPalette(
+  static AmbientPalette get dajovDefault => AmbientPalette(
     dominant: DajovColors.petrol,
     vibrant: DajovColors.cyan,
     surfaceTint: DajovColors.petrolDark,
@@ -67,14 +67,15 @@ class AmbientPaletteNotifier extends Notifier<AmbientPalette> {
   Future<void> updateFromArtworkUrl(
     String? artworkUrl, {
     Color fallbackDominant = DajovColors.petrol,
-    Color fallbackVibrant = DajovColors.cyan,
+    Color? fallbackVibrant,
   }) async {
+    final Color effectiveFallbackVibrant = fallbackVibrant ?? DajovColors.cyan;
     final int currentToken = ++_requestToken;
 
     if (artworkUrl == null || artworkUrl.trim().isEmpty) {
       state = _composePalette(
         dominant: fallbackDominant,
-        vibrant: fallbackVibrant,
+        vibrant: effectiveFallbackVibrant,
       );
       return;
     }
@@ -88,7 +89,7 @@ class AmbientPaletteNotifier extends Notifier<AmbientPalette> {
     // Transición inmediata hacia colores base mientras se extrae la paleta HD.
     state = _composePalette(
       dominant: fallbackDominant,
-      vibrant: fallbackVibrant,
+      vibrant: effectiveFallbackVibrant,
     );
 
     // En pruebas unitarias puras sin PaintingBinding inicializado, omitir decodificación.
@@ -116,7 +117,7 @@ class AmbientPaletteNotifier extends Notifier<AmbientPalette> {
           fallbackDominant;
       final Color extractedVibrant = generator.vibrantColor?.color ??
           generator.lightVibrantColor?.color ??
-          fallbackVibrant;
+          effectiveFallbackVibrant;
 
       final AmbientPalette palette = _composePalette(
         dominant: extractedDominant,
@@ -132,7 +133,7 @@ class AmbientPaletteNotifier extends Notifier<AmbientPalette> {
       if (currentToken == _requestToken) {
         state = _composePalette(
           dominant: fallbackDominant,
-          vibrant: fallbackVibrant,
+          vibrant: effectiveFallbackVibrant,
         );
       }
     }

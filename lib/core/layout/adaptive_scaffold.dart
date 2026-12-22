@@ -13,6 +13,7 @@ import 'package:dajov/core/layout/widgets/mobile_mini_player.dart';
 import 'package:dajov/core/layout/widgets/web_youtube_persistent_overlay.dart';
 import 'package:dajov/core/platform/android_background_bridge.dart';
 import 'package:dajov/core/theme/ambient_palette_provider.dart';
+import 'package:dajov/core/theme/dajov_colors.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -205,7 +206,7 @@ class _DesktopShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      backgroundColor: DajovColors.canvas,
       body: Stack(
         fit: StackFit.expand,
         children: <Widget>[

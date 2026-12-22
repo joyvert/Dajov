@@ -102,7 +102,7 @@ class _FloatingReactionParticle extends StatelessWidget {
               reaction.senderName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 color: DajovColors.cyanBright,
                 fontSize: 10,
                 fontWeight: FontWeight.w700,

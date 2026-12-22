@@ -115,7 +115,7 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
                   onPressed: () => unawaited(
                     showAddToAlbumDialog(context, track: track),
                   ),
-                  icon: const Icon(
+                  icon: Icon(
                     Icons.playlist_add_rounded,
                     color: DajovColors.cyanBright,
                   ),
@@ -150,7 +150,7 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: DajovColors.cyanBright,
-                  side: const BorderSide(color: DajovColors.glassBorder),
+                  side: BorderSide(color: DajovColors.glassBorder),
                   padding: const EdgeInsets.symmetric(vertical: 11),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
@@ -264,7 +264,7 @@ class DesktopNowPlayingPanel extends ConsumerWidget {
                               ),
                             ),
                             const SizedBox(width: 5),
-                            const Icon(
+                            Icon(
                               Icons.verified_rounded,
                               size: 16,
                               color: DajovColors.cyan,

@@ -739,7 +739,7 @@ class _ArtworkStageCard extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      const SizedBox(
+                      SizedBox(
                         width: 34,
                         height: 34,
                         child: CircularProgressIndicator(
@@ -833,7 +833,7 @@ class _VideoStageCard extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      const SizedBox(
+                      SizedBox(
                         width: 34,
                         height: 34,
                         child: CircularProgressIndicator(
@@ -1151,7 +1151,7 @@ class _MediaViewportStage extends StatelessWidget {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            const SizedBox(
+                            SizedBox(
                               width: 34,
                               height: 34,
                               child: CircularProgressIndicator(
@@ -1232,7 +1232,7 @@ class _ExpandedControlsPanel extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Row(
                 children: <Widget>[
-                  const Icon(
+                  Icon(
                     Icons.auto_awesome_rounded,
                     size: 18,
                     color: DajovColors.cyan,
@@ -1251,7 +1251,7 @@ class _ExpandedControlsPanel extends StatelessWidget {
                           ),
                     ),
                   ),
-                  const Icon(
+                  Icon(
                     Icons.chevron_right_rounded,
                     size: 18,
                     color: DajovColors.cyan,

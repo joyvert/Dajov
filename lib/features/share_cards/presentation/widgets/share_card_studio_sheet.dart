@@ -230,7 +230,7 @@ class _ShareCardStudioSheetState extends ConsumerState<ShareCardStudioSheet> {
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       child: DecoratedBox(
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           color: DajovColors.canvas,
           border: Border(top: BorderSide(color: DajovColors.glassBorder)),
         ),
@@ -251,7 +251,7 @@ class _ShareCardStudioSheetState extends ConsumerState<ShareCardStudioSheet> {
                 padding: const EdgeInsets.fromLTRB(22, 12, 16, 10),
                 child: Row(
                   children: <Widget>[
-                    const Icon(
+                    Icon(
                       Icons.auto_fix_high_rounded,
                       color: DajovColors.cyan,
                     ),
@@ -539,7 +539,7 @@ class _ShareCardStudioSheetState extends ConsumerState<ShareCardStudioSheet> {
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: DajovColors.cyanBright,
-                side: const BorderSide(color: DajovColors.cyan),
+                side: BorderSide(color: DajovColors.cyan),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 13,
