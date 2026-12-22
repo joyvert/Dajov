@@ -23,38 +23,35 @@ class DajovMediaEngine with WidgetsBindingObserver {
     unawaited(_applyInitialAudioTuning());
   }
 
-  bool _loudnessBoostEnabled = true;
-  double _lastRequestedVolume = 1.0;
+  Future<void> _setNativePropertySafe(
+    dynamic native,
+    String name,
+    String value,
+  ) async {
+    try {
+      await native.setProperty(name, value);
+    } catch (_) {
+      // Ignorar si la plataforma no soporta esta propiedad.
+    }
+  }
 
   Future<void> _applyInitialAudioTuning() async {
     if (kIsWeb || _player.platform is! NativePlayer) return;
-    try {
-      final dynamic native = _player.platform;
-      // Permite ganancia por encima del 100 % (hasta 150 %, estilo VLC) sin
-      // usar filtros lavfi/dynaudnorm incompatibles con libmpv en Android.
-      await native.setProperty('af', '');
-      await native.setProperty('volume-max', '150');
-    } catch (_) {
-      // Ignorar si la plataforma no soporta propiedades personalizadas.
-    }
+    final dynamic native = _player.platform;
+    // Sin filtros lavfi externos para evitar "Audio filter initialized failed!" en Android.
+    await _setNativePropertySafe(native, 'af', '');
+    await _setNativePropertySafe(native, 'volume-max', '125');
+    // Fuerza salida estéreo optimizada y normalización de mezcla para evitar
+    // caídas de -3 dB en pistas multicanal sin filtros lavfi incompatibles.
+    await _setNativePropertySafe(native, 'audio-channels', 'stereo');
+    await _setNativePropertySafe(native, 'audio-normalize-downmix', 'yes');
+    await _setNativePropertySafe(native, 'audio-pitch-correction', 'yes');
   }
 
   /// Limpia cualquier filtro de audio de libmpv en caso de error inesperado.
   Future<void> clearAudioFilters() async {
     if (_isDisposed || kIsWeb || _player.platform is! NativePlayer) return;
-    try {
-      final dynamic native = _player.platform;
-      await native.setProperty('af', '');
-    } catch (_) {}
-  }
-
-  /// Aplica un refuerzo de ganancia nativo (sin filtros FFmpeg/lavfi) para
-  /// evitar el error "Audio filter initialized failed!" en Android/iOS/Windows.
-  Future<void> setAudioLoudnessBoost(bool enabled) async {
-    _loudnessBoostEnabled = enabled;
-    if (_isDisposed) return;
-    await clearAudioFilters();
-    await setVolume(_lastRequestedVolume);
+    await _setNativePropertySafe(_player.platform, 'af', '');
   }
 
   final Player _player;
@@ -397,13 +394,13 @@ class DajovMediaEngine with WidgetsBindingObserver {
     await _player.seek(safe);
   }
 
-  Future<void> setVolume(double normalized0to125) async {
-    final double clamped = normalized0to125.clamp(0.0, 1.25);
-    _lastRequestedVolume = clamped;
+  Future<void> setVolume(double normalized0to1) async {
+    final double clamped = normalized0to1.clamp(0.0, 1.0);
     if (_isDisposed) return;
-    final double effectivePercent = _loudnessBoostEnabled && !kIsWeb
-        ? (clamped * 120.0).clamp(0.0, 150.0)
-        : clamped * 100.0;
+    // Ganancia balanceada por defecto (120 % máx. ≈ +1.6 dB) para sonar con
+    // fuerza en audífonos Bluetooth sin llegar a la saturación del 135-150 %.
+    final double effectivePercent =
+        kIsWeb ? clamped * 100.0 : (clamped * 120.0).clamp(0.0, 125.0);
     await _player.setVolume(effectivePercent);
   }
 

@@ -433,12 +433,6 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
       dedicationsProvider
           .select((Map<String, TrackDedication> map) => map.length),
     );
-    final bool isLoudnessBoost = ref.watch(
-      playerUiProvider.select((PlayerUiState s) => s.isLoudnessBoostEnabled),
-    );
-    final double currentVolume = ref.watch(
-      playerUiProvider.select((PlayerUiState s) => s.volume),
-    );
     final DajovThemePreset activeTheme = ref.watch(appThemeProvider);
     final ListeningStats wrappedStats = ref.watch(listeningStatsProvider);
     final AppUpdateState updateState = ref.watch(appUpdateProvider);
@@ -708,23 +702,6 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   ),
                   onTap: () => unawaited(_openThemeColorPicker(activeTheme)),
                 ),
-                if (!kIsWeb) ...<Widget>[
-                  const SizedBox(height: 8),
-                  _AccountOptionTile(
-                    icon: isLoudnessBoost
-                        ? Icons.graphic_eq_rounded
-                        : Icons.volume_up_rounded,
-                    title: 'Refuerzo de volumen (estilo Spotify)',
-                    subtitle: isLoudnessBoost
-                        ? 'Activo (${(currentVolume * 100).round()}% + boost nativo) • Toca para normal'
-                        : 'Normal (${(currentVolume * 100).round()}%) • Toca para potenciar sonido',
-                    onTap: () => unawaited(
-                      ref
-                          .read(playerUiProvider.notifier)
-                          .setLoudnessBoost(!isLoudnessBoost),
-                    ),
-                  ),
-                ],
                 const SizedBox(height: 8),
                 _AccountOptionTile(
                   icon: Icons.group_rounded,

@@ -6,7 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-const String kDajovAppVersion = '1.0.38';
+const String kDajovAppVersion = '1.0.39';
 const String kDajovReleasesApiUrl =
     'https://api.github.com/repos/joyvert/Dajov/releases/latest';
 const String kDajovReleasesPageUrl =
