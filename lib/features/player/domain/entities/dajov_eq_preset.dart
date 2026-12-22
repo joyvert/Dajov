@@ -120,13 +120,26 @@ class DajovAudioEqConfig {
     return 'lavfi=[${stages.join(',')}]';
   }
 
-  /// Factor de compensación de headroom para dispositivos sin limitador nativo,
-  /// evitando cualquier recorte digital cuando se suben bandas positivas.
+  /// Factor de compensación de headroom para evitar recorte digital cuando
+  /// el usuario sube bandas positivas de forma agresiva (+3 a +6 dB).
   double get softwareHeadroomMultiplier {
     final double boost = maxPositiveBoostDb;
     if (boost <= 1.2) return 1.0;
     final double trimDb = -((boost - 1.2) * 0.65);
     return math.pow(10.0, trimDb / 20.0).toDouble().clamp(0.72, 1.0);
+  }
+
+  /// Volumen objetivo de `libmpv` (escala cúbica: `(vol/100)^3`).
+  ///
+  /// - Con `highVolumeMode = false`: `100.0` (0.0 dB de referencia exacta).
+  /// - Con `highVolumeMode = true`: `125.0` (`+5.81 dB` reales de RMS, estilo
+  ///   Spotify Loud), con recorte suave de seguridad únicamente si el usuario
+  ///   subió manualmente una banda del EQ por encima de +2.5 dB (`120..125`).
+  double targetMpvMaxPercent({required bool highVolumeMode}) {
+    if (!highVolumeMode) return 100.0;
+    final double excessEqDb = (maxPositiveBoostDb - 2.5).clamp(0.0, 3.5);
+    final double trimPercent = excessEqDb * 1.4;
+    return (125.0 - trimPercent).clamp(119.0, 125.0);
   }
 
   DajovAudioEqConfig copyWith({

@@ -43,6 +43,7 @@ class MainActivity : AudioServiceActivity() {
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var nativeLimiterActive = false
+    private var highVolumeModeEnabled = true
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -174,6 +175,19 @@ class MainActivity : AudioServiceActivity() {
                 "isNativeAudioLimiterActive" -> {
                     result.success(nativeLimiterActive)
                 }
+                "setHighVolumeMode" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    highVolumeModeEnabled = enabled
+                    if (hasAudioFocus) {
+                        if (enabled) {
+                            disableAndReleaseNativeAudioLimiter()
+                            enableNativeAudioLimiter()
+                        } else {
+                            disableAndReleaseNativeAudioLimiter()
+                        }
+                    }
+                    result.success(true)
+                }
                 "openNotificationSettings" -> {
                     openNotificationSettings()
                     result.success(true)
@@ -233,6 +247,10 @@ class MainActivity : AudioServiceActivity() {
     }
 
     private fun enableNativeAudioLimiter() {
+        if (!highVolumeModeEnabled) {
+            disableAndReleaseNativeAudioLimiter()
+            return
+        }
         try {
             if (dynamicsProcessing != null) {
                 dynamicsProcessing?.enabled = true
@@ -247,9 +265,14 @@ class MainActivity : AudioServiceActivity() {
                 return
             }
 
+            // Nota técnica: libmpv (ao=opensles) gestiona su propia sesión interna de audio y
+            // muchos dispositivos Bluetooth A2DP ignoran efectos en la sesión global 0.
+            // Por ello la ganancia principal (+5.8 dB) se entrega siempre dentro de libmpv
+            // (float32), y aquí adjuntamos DynamicsProcessing con prioridad máxima como
+            // limitador Brickwall transparente (-0.8 dB, ratio 10:1) para proteger picos en
+            // parlantes y dispositivos donde Android sí honra la sesión 0, sin doble boost.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 var initialized = false
-                // 1) Intentar pipeline completo de estudio: MBC de 3 bandas + Limitador Soft-Knee
                 try {
                     val mbcConfig = DynamicsProcessing.Config.Builder(
                         DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
@@ -259,30 +282,28 @@ class MainActivity : AudioServiceActivity() {
                         false, 0,
                         true
                     ).build()
-                    mbcConfig.setInputGainAllChannelsTo(1.6f)
+                    mbcConfig.setInputGainAllChannelsTo(0.0f)
 
-                    // Banda 0: Graves y sub-bajos (0 - 200 Hz) -> pegada firme sin opacar voces
+                    // Nivelación dinámica suave de 3 bandas + Limitador Brickwall (-0.8 dB)
                     val lowBand = DynamicsProcessing.MbcBand(
-                        true, 200.0f, 8.0f, 110.0f, 2.4f, -16.0f, 6.0f, -65.0f, 1.0f, 1.0f, 1.5f
+                        true, 200.0f, 8.0f, 110.0f, 2.2f, -14.0f, 5.0f, -65.0f, 1.0f, 0.0f, 0.6f
                     )
-                    // Banda 1: Medios y presencia vocal (200 - 4000 Hz) -> voces al frente y niveladas
                     val midBand = DynamicsProcessing.MbcBand(
-                        true, 4000.0f, 5.0f, 85.0f, 2.0f, -18.0f, 6.0f, -65.0f, 1.0f, 0.8f, 1.6f
+                        true, 4000.0f, 5.0f, 85.0f, 1.8f, -15.0f, 5.0f, -65.0f, 1.0f, 0.0f, 0.6f
                     )
-                    // Banda 2: Agudos y aire estéreo (4000 - 20000 Hz) -> brillo limpio sin sibilancia
                     val highBand = DynamicsProcessing.MbcBand(
-                        true, 20000.0f, 3.0f, 60.0f, 2.2f, -18.0f, 6.0f, -65.0f, 1.0f, 0.8f, 1.4f
+                        true, 20000.0f, 3.0f, 60.0f, 2.0f, -15.0f, 5.0f, -65.0f, 1.0f, 0.0f, 0.5f
                     )
                     mbcConfig.setMbcBandAllChannelsTo(0, lowBand)
                     mbcConfig.setMbcBandAllChannelsTo(1, midBand)
                     mbcConfig.setMbcBandAllChannelsTo(2, highBand)
 
                     val limiter = DynamicsProcessing.Limiter(
-                        true, true, 0, 1.5f, 55.0f, 6.0f, -1.8f, 1.2f
+                        true, true, 0, 1.0f, 45.0f, 10.0f, -0.8f, 0.0f
                     )
                     mbcConfig.setLimiterAllChannelsTo(limiter)
 
-                    val dp = DynamicsProcessing(0, 0, mbcConfig)
+                    val dp = DynamicsProcessing(Int.MAX_VALUE, 0, mbcConfig)
                     dp.enabled = true
                     dynamicsProcessing = dp
                     nativeLimiterActive = true
@@ -291,7 +312,6 @@ class MainActivity : AudioServiceActivity() {
                     initialized = false
                 }
 
-                // 2) Respaldo si el HAL del fabricante no soporta MBC de 3 bandas en sesión 0
                 if (!initialized) {
                     val limConfig = DynamicsProcessing.Config.Builder(
                         DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
@@ -301,19 +321,19 @@ class MainActivity : AudioServiceActivity() {
                         false, 0,
                         true
                     ).build()
-                    limConfig.setInputGainAllChannelsTo(2.4f)
+                    limConfig.setInputGainAllChannelsTo(0.0f)
                     val limiter = DynamicsProcessing.Limiter(
-                        true, true, 0, 1.8f, 60.0f, 5.0f, -2.2f, 1.8f
+                        true, true, 0, 1.0f, 45.0f, 10.0f, -0.8f, 0.0f
                     )
                     limConfig.setLimiterAllChannelsTo(limiter)
-                    val dp = DynamicsProcessing(0, 0, limConfig)
+                    val dp = DynamicsProcessing(Int.MAX_VALUE, 0, limConfig)
                     dp.enabled = true
                     dynamicsProcessing = dp
                     nativeLimiterActive = true
                 }
             } else {
                 val le = LoudnessEnhancer(0)
-                le.setTargetGain(350)
+                le.setTargetGain(200)
                 le.enabled = true
                 loudnessEnhancer = le
                 nativeLimiterActive = true

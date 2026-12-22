@@ -50,6 +50,7 @@ class PlayerUiState {
     this.hasVideoFrame = false,
     this.isPlayingOffline = false,
     this.crossfadeSeconds = 2,
+    this.highVolumeMode = true,
     this.eqConfig = const DajovAudioEqConfig(),
     this.videoQualityLabel,
     this.audioBitrateKbps,
@@ -75,6 +76,7 @@ class PlayerUiState {
   final bool hasVideoFrame;
   final bool isPlayingOffline;
   final int crossfadeSeconds;
+  final bool highVolumeMode;
   final DajovAudioEqConfig eqConfig;
   final String? videoQualityLabel;
   final int? audioBitrateKbps;
@@ -121,6 +123,7 @@ class PlayerUiState {
     bool? hasVideoFrame,
     bool? isPlayingOffline,
     int? crossfadeSeconds,
+    bool? highVolumeMode,
     DajovAudioEqConfig? eqConfig,
     String? videoQualityLabel,
     int? audioBitrateKbps,
@@ -148,6 +151,7 @@ class PlayerUiState {
       hasVideoFrame: hasVideoFrame ?? this.hasVideoFrame,
       isPlayingOffline: isPlayingOffline ?? this.isPlayingOffline,
       crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
+      highVolumeMode: highVolumeMode ?? this.highVolumeMode,
       eqConfig: eqConfig ?? this.eqConfig,
       videoQualityLabel: clearStreamMetadata
           ? null
@@ -182,6 +186,7 @@ class PlayerUiState {
         other.hasVideoFrame == hasVideoFrame &&
         other.isPlayingOffline == isPlayingOffline &&
         other.crossfadeSeconds == crossfadeSeconds &&
+        other.highVolumeMode == highVolumeMode &&
         other.eqConfig == eqConfig &&
         other.videoQualityLabel == videoQualityLabel &&
         other.audioBitrateKbps == audioBitrateKbps &&
@@ -208,6 +213,7 @@ class PlayerUiState {
         hasVideoFrame,
         isPlayingOffline,
         crossfadeSeconds,
+        highVolumeMode,
         eqConfig,
         videoQualityLabel,
         audioBitrateKbps,
@@ -290,6 +296,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
 
   static const String _volumePrefKey = 'dajov_audio_volume_v1';
   static const String _crossfadePrefKey = 'dajov_audio_crossfade_sec_v1';
+  static const String _highVolumePrefKey = 'dajov_audio_high_volume_v1';
   static const String _eqEnabledPrefKey = 'dajov_audio_eq_enabled_v1';
   static const String _eqPresetPrefKey = 'dajov_audio_eq_preset_v1';
   static const String _eqBandsPrefKey = 'dajov_audio_eq_bands_v1';
@@ -301,6 +308,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
           (prefs.getDouble(_volumePrefKey) ?? 1.0).clamp(0.0, 1.0);
       final int savedCrossfade =
           (prefs.getInt(_crossfadePrefKey) ?? 2).clamp(0, 4);
+      final bool savedHighVolume = prefs.getBool(_highVolumePrefKey) ?? true;
       final bool eqEnabled = prefs.getBool(_eqEnabledPrefKey) ?? true;
       final DajovEqPresetId eqPreset =
           DajovEqPresetId.fromId(prefs.getString(_eqPresetPrefKey));
@@ -325,18 +333,49 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         volume: savedVol,
         isMuted: savedVol == 0.0,
         crossfadeSeconds: savedCrossfade,
+        highVolumeMode: savedHighVolume,
         eqConfig: loadedEq,
       );
+      if (_useWebYouTube) {
+        WebYouTubeBridge.instance.setHighVolumeMode(savedHighVolume);
+        WebYouTubeBridge.instance.setEqBands(
+          enabled: loadedEq.enabled,
+          bandsDb: loadedEq.effectiveBandsDb,
+        );
+        WebYouTubeBridge.instance.setVolume(savedVol);
+      }
       final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
       if (engine != null) {
+        unawaited(engine.setHighVolumeMode(savedHighVolume));
         unawaited(engine.setEqualizerConfig(loadedEq));
         unawaited(engine.setVolume(savedVol));
       }
     } catch (_) {}
   }
 
+  Future<void> setHighVolumeMode(bool enabled) async {
+    state = state.copyWith(highVolumeMode: enabled);
+    if (_useWebYouTube) {
+      WebYouTubeBridge.instance.setHighVolumeMode(enabled);
+    }
+    final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
+    if (engine != null) {
+      await engine.setHighVolumeMode(enabled);
+    }
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_highVolumePrefKey, enabled);
+    } catch (_) {}
+  }
+
   Future<void> _applyAndPersistEq(DajovAudioEqConfig nextEq) async {
     state = state.copyWith(eqConfig: nextEq);
+    if (_useWebYouTube) {
+      WebYouTubeBridge.instance.setEqBands(
+        enabled: nextEq.enabled,
+        bandsDb: nextEq.effectiveBandsDb,
+      );
+    }
     final DajovMediaEngine? engine = ref.read(mediaEngineProvider);
     if (engine != null) {
       await engine.setEqualizerConfig(nextEq);
@@ -1279,6 +1318,11 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       _isLoadingTrack = false;
       _webHandledCompleted = false;
       _webLoadStartedAt = DateTime.now();
+      WebYouTubeBridge.instance.setHighVolumeMode(state.highVolumeMode);
+      WebYouTubeBridge.instance.setEqBands(
+        enabled: state.eqConfig.enabled,
+        bandsDb: state.eqConfig.effectiveBandsDb,
+      );
       WebYouTubeBridge.instance.setVolume(
         _pendingFadeInDuration != null
             ? 0.0
@@ -1289,6 +1333,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         startSeconds: 0,
         autoPlay: true,
       );
+      unawaited(_attachWebAudioCorsStream(playableTrack, generation));
       state = state.copyWith(
         hasActiveStream: true,
         hasVideoFrame: true,
@@ -1413,6 +1458,28 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         errorMessage: 'No se pudo cargar el stream de "${track.title}".',
       );
       _cancelCrossfadeAndRestoreVolume();
+    }
+  }
+
+  /// Resuelve en segundo plano un stream de audio con cabeceras CORS
+  /// (Invidious / Piped) para enrutarlo a través de la cadena Web Audio API
+  /// (`GainNode` + `DynamicsCompressorNode`) en navegadores web.
+  Future<void> _attachWebAudioCorsStream(
+    DajovTrack track,
+    int generation,
+  ) async {
+    final String? videoId = track.videoId;
+    if (!_useWebYouTube || videoId == null || videoId.isEmpty) return;
+    try {
+      final ResolvedMediaStreams streams = await _resolveTrackStreams(track);
+      if (!ref.mounted || generation != _loadGeneration) return;
+      if (streams.audioUrl.isEmpty) return;
+      WebYouTubeBridge.instance.attachWebAudioStream(
+        audioUrl: streams.audioUrl,
+        videoId: videoId,
+      );
+    } catch (_) {
+      // Si el proxy CORS no responde, el IFrame de YouTube sigue sonando al 100%.
     }
   }
 

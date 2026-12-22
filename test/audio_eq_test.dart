@@ -69,5 +69,33 @@ void main() {
         isEmpty,
       );
     });
+
+    test('High Volume Mode computes +5.8 dB target vs 100% baseline and toggles live',
+        () async {
+      const DajovAudioEqConfig studio = DajovAudioEqConfig();
+      expect(studio.targetMpvMaxPercent(highVolumeMode: false), 100.0);
+      expect(studio.targetMpvMaxPercent(highVolumeMode: true), 125.0);
+
+      const DajovAudioEqConfig heavyBass = DajovAudioEqConfig(
+        enabled: true,
+        preset: DajovEqPresetId.custom,
+        bandsDb: <double>[6.0, 0.0, 0.0, 0.0, 0.0],
+      );
+      expect(
+        heavyBass.targetMpvMaxPercent(highVolumeMode: true),
+        inInclusiveRange(119.0, 122.0),
+      );
+
+      final ProviderContainer container = ProviderContainer();
+      addTearDown(container.dispose);
+      final PlayerUiNotifier notifier =
+          container.read(playerUiProvider.notifier);
+
+      expect(container.read(playerUiProvider).highVolumeMode, isTrue);
+      await notifier.setHighVolumeMode(false);
+      expect(container.read(playerUiProvider).highVolumeMode, isFalse);
+      await notifier.setHighVolumeMode(true);
+      expect(container.read(playerUiProvider).highVolumeMode, isTrue);
+    });
   });
 }

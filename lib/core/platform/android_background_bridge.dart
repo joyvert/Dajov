@@ -110,6 +110,18 @@ class AndroidBackgroundBridge {
     }
   }
 
+  Future<void> setHighVolumeMode(bool enabled) async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>(
+        'setHighVolumeMode',
+        <String, Object>{'enabled': enabled},
+      );
+    } catch (_) {
+      // Ignorar si el canal aún no está adjunto a una Activity visible.
+    }
+  }
+
   Future<void> setPlaybackActive(bool active) async {
     if (!_isAndroid) return;
     try {

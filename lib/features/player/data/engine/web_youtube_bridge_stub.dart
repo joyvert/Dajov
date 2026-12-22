@@ -22,6 +22,18 @@ class WebYouTubeBridge {
 
   void setVolume(double normalized0to1) {}
 
+  void attachWebAudioStream({
+    required String audioUrl,
+    required String videoId,
+  }) {}
+
+  void setHighVolumeMode(bool enabled) {}
+
+  void setEqBands({
+    required bool enabled,
+    required List<double> bandsDb,
+  }) {}
+
   void setStageRect(Rect? rect, {required bool visible}) {}
 
   void setBackdropVisible(bool visible) {}

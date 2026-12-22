@@ -33,10 +33,16 @@ class DajovMediaEngine with WidgetsBindingObserver {
   }
 
   double _lastRequestedVolume = 1.0;
+  bool _highVolumeMode = true;
   DajovAudioEqConfig _eqConfig = const DajovAudioEqConfig();
+  Timer? _audioDiagTimer;
+
+  bool get highVolumeMode => _highVolumeMode;
 
   void _onNativeLimiterChanged() {
     if (_isDisposed) return;
+    // No reducir el volumen de libmpv cuando Android reporta DynamicsProcessing
+    // en sesión 0 (muchos audífonos Bluetooth A2DP la ignoran). Solo sincronizar.
     unawaited(setVolume(_lastRequestedVolume));
   }
 
@@ -52,15 +58,28 @@ class DajovMediaEngine with WidgetsBindingObserver {
     }
   }
 
+  Future<String> _getNativePropertySafe(dynamic native, String name) async {
+    try {
+      final dynamic raw = await native.getProperty(name);
+      final String s = raw?.toString() ?? '';
+      return s.isEmpty ? '<empty>' : s;
+    } catch (_) {
+      return '<unsupported>';
+    }
+  }
+
   Future<void> _applyInitialAudioTuning() async {
     if (kIsWeb || _player.platform is! NativePlayer) return;
     final dynamic native = _player.platform;
-    await _setNativePropertySafe(native, 'volume-max', '125');
+    // Desactivar explícitamente ReplayGain / R128 y normalización de downmix
+    // para que libmpv jamás atenúe pistas Opus/AAC en -6 a -10 dB.
+    await _setNativePropertySafe(native, 'replaygain', 'no');
+    await _setNativePropertySafe(native, 'audio-normalize-downmix', 'no');
+    await _setNativePropertySafe(native, 'volume-max', '200');
     // Salida PCM en punto flotante de 32 bits (IEEE 754) para preservar toda la
     // resolución dinámica sin pérdida por redondeo hacia Bluetooth 48 kHz.
     await _setNativePropertySafe(native, 'audio-format', 'float');
     await _setNativePropertySafe(native, 'audio-channels', 'stereo');
-    await _setNativePropertySafe(native, 'audio-normalize-downmix', 'yes');
     await _setNativePropertySafe(native, 'audio-pitch-correction', 'yes');
     // Afinación de red y demuxer para evitar bloqueos de buffering/pantalla negra
     // al reproducir Video 720p + Audio HQ simultáneos en Android:
@@ -76,6 +95,67 @@ class DajovMediaEngine with WidgetsBindingObserver {
     await _setNativePropertySafe(native, 'cache-pause-wait', '1');
     await _setNativePropertySafe(native, 'vd-lavc-fast', 'yes');
     await _setNativePropertySafe(native, 'af', _eqConfig.toMpvLavfiFilter());
+    await setVolume(_lastRequestedVolume);
+  }
+
+  /// Reafirma la cadena de ganancia, `replaygain=no`, `volume-max=200` y `af`
+  /// después de cada `player.open()` para garantizar que el cambio de pista
+  /// jamás resetee el volumen ni descarte los filtros de audio.
+  Future<void> _reapplyAudioChainAfterOpen() async {
+    if (_isDisposed || kIsWeb || _player.platform is! NativePlayer) return;
+    final dynamic native = _player.platform;
+    await _setNativePropertySafe(native, 'replaygain', 'no');
+    await _setNativePropertySafe(native, 'audio-normalize-downmix', 'no');
+    await _setNativePropertySafe(native, 'volume-max', '200');
+    await _setNativePropertySafe(native, 'audio-format', 'float');
+    await _setNativePropertySafe(native, 'af', _eqConfig.toMpvLavfiFilter());
+    await setVolume(_lastRequestedVolume);
+  }
+
+  /// Imprime en consola los valores REALES que reporta `libmpv` en tiempo de
+  /// ejecución 2 segundos después de iniciar una canción (`af`, `volume`,
+  /// `volume-max`, `ao-volume`, `replaygain`).
+  void _scheduleRuntimeAudioDiagnostics(int epoch) {
+    _audioDiagTimer?.cancel();
+    if (_isDisposed || kIsWeb || _player.platform is! NativePlayer) return;
+    _audioDiagTimer = Timer(const Duration(seconds: 2), () {
+      unawaited(_logRuntimeAudioDiagnostics(epoch));
+    });
+  }
+
+  Future<void> _logRuntimeAudioDiagnostics(int epoch) async {
+    if (_isDisposed || epoch != _loadEpoch || kIsWeb) return;
+    if (_player.platform is! NativePlayer) return;
+    final dynamic native = _player.platform;
+    final String af = await _getNativePropertySafe(native, 'af');
+    final String volume = await _getNativePropertySafe(native, 'volume');
+    final String volumeMax = await _getNativePropertySafe(native, 'volume-max');
+    final String aoVolume = await _getNativePropertySafe(native, 'ao-volume');
+    final String replayGain = await _getNativePropertySafe(native, 'replaygain');
+    final String ao = await _getNativePropertySafe(native, 'current-ao');
+    debugPrint(
+      '[DajovAudioDiag] highVol=$_highVolumeMode | ao=$ao | '
+      'volume=$volume | volume-max=$volumeMax | ao-volume=$aoVolume | '
+      'replaygain=$replayGain | af=$af',
+    );
+  }
+
+  /// Activa o desactiva en tiempo real el "Modo Volumen Alto (Estilo Spotify)"
+  /// (+5.8 dB reales en `libmpv` float32 + limitador Brickwall nativo en Android).
+  Future<void> setHighVolumeMode(bool enabled) async {
+    _highVolumeMode = enabled;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(AndroidBackgroundBridge.instance.setHighVolumeMode(enabled));
+    }
+    if (_isDisposed) return;
+    if (!kIsWeb && _player.platform is NativePlayer) {
+      await _setNativePropertySafe(_player.platform, 'volume-max', '200');
+      await _setNativePropertySafe(_player.platform, 'replaygain', 'no');
+    }
+    await setVolume(_lastRequestedVolume);
+    if (!kIsWeb && _player.platform is NativePlayer && _player.state.playing) {
+      unawaited(_logRuntimeAudioDiagnostics(_loadEpoch));
+    }
   }
 
   /// Actualiza en vivo el ecualizador paramétrico de 5 bandas (`ff_af_equalizer`).
@@ -299,8 +379,10 @@ class DajovMediaEngine with WidgetsBindingObserver {
           _loadedHasVideo = true;
           _videoTrackDisabled = startVideoDisabled;
           _emitVideoFrameReady();
+          await _reapplyAudioChainAfterOpen();
           if (_desiredPlaying) {
             await _player.play();
+            _scheduleRuntimeAudioDiagnostics(epoch);
           }
           return;
         } catch (_) {
@@ -325,8 +407,10 @@ class DajovMediaEngine with WidgetsBindingObserver {
       _loadedHasVideo = false;
       _videoTrackDisabled = true;
       _emitVideoFrameReady();
+      await _reapplyAudioChainAfterOpen();
       if (_desiredPlaying) {
         await _player.play();
+        _scheduleRuntimeAudioDiagnostics(epoch);
       }
     });
   }
@@ -361,8 +445,10 @@ class DajovMediaEngine with WidgetsBindingObserver {
       _loadedHasVideo = false;
       _videoTrackDisabled = true;
       _emitVideoFrameReady();
+      await _reapplyAudioChainAfterOpen();
       if (_desiredPlaying) {
         await _player.play();
+        _scheduleRuntimeAudioDiagnostics(epoch);
       }
     });
   }
@@ -497,19 +583,15 @@ class DajovMediaEngine with WidgetsBindingObserver {
     final double clamped = normalized0to1.clamp(0.0, 1.0);
     _lastRequestedVolume = clamped;
     if (_isDisposed) return;
-    final bool hasNativeLimiter = !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.android &&
-        AndroidBackgroundBridge.instance.nativeAudioLimiterActive.value;
-    // Con DynamicsProcessing (MBC 3 bandas + Limitador) activo en Android,
-    // mpv entrega 100 % float32 limpio sin recorte. Sin limitador nativo
-    // (Windows/otros), aplica compensación automática de headroom del EQ.
-    final double headroom =
-        hasNativeLimiter ? 1.0 : _eqConfig.softwareHeadroomMultiplier;
-    final double effectivePercent = kIsWeb
-        ? clamped * 100.0
-        : (hasNativeLimiter
-            ? clamped * 100.0
-            : (clamped * 118.0 * headroom).clamp(0.0, 125.0));
+    // Escala cúbica real de libmpv (`(vol/100)^3`):
+    // - Modo Volumen Alto ON  -> hasta 125% (+5.81 dB reales de RMS, estilo Spotify)
+    // - Modo Volumen Alto OFF -> 100% (0.0 dB de referencia para comparación A/B)
+    // Jamás se recorta de vuelta a 100% por DynamicsProcessing en sesión 0, ya que
+    // muchos audífonos Bluetooth A2DP ignoran efectos de sesión global en Android.
+    final double maxPercent = kIsWeb
+        ? 100.0
+        : _eqConfig.targetMpvMaxPercent(highVolumeMode: _highVolumeMode);
+    final double effectivePercent = (clamped * maxPercent).clamp(0.0, 200.0);
     await _player.setVolume(effectivePercent);
   }
 
@@ -537,6 +619,8 @@ class DajovMediaEngine with WidgetsBindingObserver {
     if (_isDisposed) return;
     _isDisposed = true;
     _loadEpoch++;
+    _audioDiagTimer?.cancel();
+    _audioDiagTimer = null;
     await _widthSub?.cancel();
     await _heightSub?.cancel();
     await _hasVideoFrameController.close();

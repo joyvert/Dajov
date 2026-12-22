@@ -13,6 +13,16 @@ extension type _DajovYtJs(JSObject _) implements JSObject {
   external void pause();
   external void seekTo(double seconds);
   external void setVolume(double volume0to100);
+  external void attachWebAudioStream(String audioUrl, String videoId);
+  external void setHighVolumeMode(bool enabled);
+  external void setEqBands(
+    bool enabled,
+    double b0,
+    double b1,
+    double b2,
+    double b3,
+    double b4,
+  );
   external void setStageRect(
     double left,
     double top,
@@ -55,6 +65,32 @@ class WebYouTubeBridge {
 
   void setVolume(double normalized0to1) {
     _dajovYT?.setVolume((normalized0to1.clamp(0.0, 1.0)) * 100.0);
+  }
+
+  void attachWebAudioStream({
+    required String audioUrl,
+    required String videoId,
+  }) {
+    _dajovYT?.attachWebAudioStream(audioUrl, videoId);
+  }
+
+  void setHighVolumeMode(bool enabled) {
+    _dajovYT?.setHighVolumeMode(enabled);
+  }
+
+  void setEqBands({
+    required bool enabled,
+    required List<double> bandsDb,
+  }) {
+    if (bandsDb.length < 5) return;
+    _dajovYT?.setEqBands(
+      enabled,
+      bandsDb[0],
+      bandsDb[1],
+      bandsDb[2],
+      bandsDb[3],
+      bandsDb[4],
+    );
   }
 
   void setStageRect(Rect? rect, {required bool visible}) {

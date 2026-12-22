@@ -86,15 +86,165 @@
   <div id="dajov-yt-bg">
     <div id="dajov-yt-bg-inner"></div>
   </div>
+  <audio id="dajov-wa-audio" crossorigin="anonymous" preload="auto" style="display:none"></audio>
   <script>
     (function () {
       var player = null;
       var playerReady = false;
       var pendingAction = null;
       var currentVideoId = '';
-      var currentVolume = 85;
+      var currentVolume = 100;
+      var highVolumeMode = true;
       var playerState = -1;
       var lastErrorCode = 0;
+
+      // ---- Cadena Web Audio API (GainNode 1.88x + DynamicsCompressorNode Brickwall) ----
+      var waAudio = document.getElementById('dajov-wa-audio');
+      var audioCtx = null;
+      var mediaSource = null;
+      var eqNodes = [];
+      var gainNode = null;
+      var limiterNode = null;
+      var waActive = false;
+      var waVideoId = '';
+      var waAttemptId = 0;
+      var eqEnabled = true;
+      var eqGainsDb = [1.8, -1.2, 0.4, 1.6, 1.8];
+      var eqFreqs = [60, 230, 910, 3600, 14000];
+      var eqQs = [1.1, 1.1, 1.1, 1.1, 0.9];
+
+      function computeWebGain() {
+        var norm = Math.max(0, Math.min(1, currentVolume / 100.0));
+        if (norm <= 0) return 0.0;
+        return norm * (highVolumeMode ? 1.88 : 1.0);
+      }
+
+      function applyWebAudioParams() {
+        if (!audioCtx || !gainNode) return;
+        try {
+          var now = audioCtx.currentTime;
+          gainNode.gain.setTargetAtTime(computeWebGain(), now, 0.025);
+          for (var i = 0; i < eqNodes.length; i++) {
+            var g = eqEnabled ? (eqGainsDb[i] || 0) : 0;
+            eqNodes[i].gain.setTargetAtTime(g, now, 0.025);
+          }
+        } catch (_) {}
+      }
+
+      function ensureWebAudioChain() {
+        if (!waAudio) return false;
+        if (audioCtx && mediaSource && gainNode && limiterNode) {
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(function () {});
+          }
+          return true;
+        }
+        try {
+          var AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return false;
+          audioCtx = new AudioCtx();
+          waAudio.crossOrigin = 'anonymous';
+          mediaSource = audioCtx.createMediaElementSource(waAudio);
+
+          var lastNode = mediaSource;
+          eqNodes = [];
+          for (var i = 0; i < eqFreqs.length; i++) {
+            var bq = audioCtx.createBiquadFilter();
+            bq.type = 'peaking';
+            bq.frequency.value = eqFreqs[i];
+            bq.Q.value = eqQs[i];
+            bq.gain.value = eqEnabled ? (eqGainsDb[i] || 0) : 0;
+            lastNode.connect(bq);
+            lastNode = bq;
+            eqNodes.push(bq);
+          }
+
+          gainNode = audioCtx.createGain();
+          gainNode.gain.value = computeWebGain();
+
+          limiterNode = audioCtx.createDynamicsCompressor();
+          limiterNode.threshold.value = -10.0;
+          limiterNode.knee.value = 6.0;
+          limiterNode.ratio.value = 14.0;
+          limiterNode.attack.value = 0.003;
+          limiterNode.release.value = 0.08;
+
+          lastNode.connect(gainNode);
+          gainNode.connect(limiterNode);
+          limiterNode.connect(audioCtx.destination);
+          return true;
+        } catch (err) {
+          console.warn('[DajovWebAudioDiag] Init failed:', err);
+          return false;
+        }
+      }
+
+      function deactivateWebAudio(restoreIframeVolume) {
+        waAttemptId++;
+        waActive = false;
+        waVideoId = '';
+        if (waAudio) {
+          try {
+            waAudio.pause();
+            waAudio.removeAttribute('src');
+            waAudio.load();
+          } catch (_) {}
+        }
+        if (restoreIframeVolume && player && playerReady) {
+          try {
+            if (currentVolume === 0) {
+              player.mute();
+            } else {
+              player.unMute();
+              player.setVolume(currentVolume);
+            }
+          } catch (_) {}
+        }
+      }
+
+      function logWebAudioDiag(reason) {
+        try {
+          var g = gainNode ? gainNode.gain.value.toFixed(2) : 'n/a';
+          var ctxState = audioCtx ? audioCtx.state : 'none';
+          console.info(
+            '[DajovWebAudioDiag] ' + reason +
+            ' | waActive=' + waActive +
+            ' | highVol=' + highVolumeMode +
+            ' | gain=' + g +
+            ' | userVol=' + currentVolume +
+            ' | ctx=' + ctxState +
+            ' | limiter=-10dB/14:1'
+          );
+        } catch (_) {}
+      }
+
+      function syncWebAudioClock() {
+        if (!waActive || !waAudio || !player || !playerReady) return;
+        try {
+          var mainState = player.getPlayerState();
+          var mainTime = player.getCurrentTime() || 0;
+          if (mainState === 1) {
+            if (audioCtx && audioCtx.state === 'suspended') {
+              audioCtx.resume().catch(function () {});
+            }
+            if (waAudio.paused) {
+              waAudio.currentTime = mainTime;
+              waAudio.play().catch(function () {
+                deactivateWebAudio(true);
+              });
+            } else if (Math.abs((waAudio.currentTime || 0) - mainTime) > 0.35) {
+              waAudio.currentTime = mainTime;
+            }
+            if (!player.isMuted || !player.isMuted()) {
+              player.mute();
+            }
+          } else if (mainState === 2 || mainState === 0 || mainState === 3) {
+            if (!waAudio.paused) {
+              waAudio.pause();
+            }
+          }
+        } catch (_) {}
+      }
 
       function hideCaptions(p) {
         if (!p) return;
@@ -145,6 +295,7 @@
                 lastErrorCode = 0;
               }
               syncBackdrop();
+              syncWebAudioClock();
             },
             onError: function (e) {
               lastErrorCode = e.data || 1;
@@ -268,7 +419,10 @@
         } catch (_) {}
       }
 
-      setInterval(syncBackdrop, 250);
+      setInterval(function () {
+        syncBackdrop();
+        syncWebAudioClock();
+      }, 250);
       window.addEventListener('resize', layoutBackdrop);
 
       window.onYouTubeIframeAPIReady = function () {
@@ -292,6 +446,7 @@
 
       window.dajovYT = {
         loadVideo: function (videoId, startSeconds, autoPlay) {
+          deactivateWebAudio(false);
           currentVideoId = videoId || '';
           lastErrorCode = 0;
           playerState = playerReady ? 3 : -1;
@@ -342,11 +497,111 @@
             createPlayer();
           }
         },
+        attachWebAudioStream: function (audioUrl, videoId) {
+          if (!audioUrl || !videoId || videoId !== currentVideoId) return;
+          if (!ensureWebAudioChain()) return;
+          var myAttempt = ++waAttemptId;
+          waVideoId = videoId;
+          waActive = false;
+
+          waAudio.oncanplay = function () {
+            if (myAttempt !== waAttemptId || videoId !== currentVideoId) return;
+            waAudio.oncanplay = null;
+            try {
+              var mainTime = (player && playerReady && player.getCurrentTime)
+                ? (player.getCurrentTime() || 0)
+                : 0;
+              var mainState = (player && playerReady && player.getPlayerState)
+                ? player.getPlayerState()
+                : playerState;
+              waAudio.currentTime = mainTime;
+              applyWebAudioParams();
+              if (audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(function () {});
+              }
+              if (mainState === 1 || mainState === 3 || mainState === -1) {
+                var p = waAudio.play();
+                if (p && typeof p.then === 'function') {
+                  p.then(function () {
+                    if (myAttempt !== waAttemptId || videoId !== currentVideoId) return;
+                    waActive = true;
+                    if (player && playerReady) {
+                      try { player.mute(); } catch (_) {}
+                    }
+                    logWebAudioDiag('ACTIVE_CORS_STREAM');
+                  }).catch(function () {
+                    if (myAttempt === waAttemptId) {
+                      deactivateWebAudio(true);
+                      logWebAudioDiag('FALLBACK_IFRAME_PLAY_REJECTED');
+                    }
+                  });
+                } else {
+                  waActive = true;
+                  if (player && playerReady) {
+                    try { player.mute(); } catch (_) {}
+                  }
+                  logWebAudioDiag('ACTIVE_CORS_STREAM');
+                }
+              } else {
+                waActive = true;
+                if (player && playerReady) {
+                  try { player.mute(); } catch (_) {}
+                }
+                logWebAudioDiag('READY_PAUSED');
+              }
+            } catch (_) {
+              deactivateWebAudio(true);
+            }
+          };
+
+          waAudio.onerror = function () {
+            if (myAttempt === waAttemptId) {
+              deactivateWebAudio(true);
+              logWebAudioDiag('FALLBACK_IFRAME_CORS_OR_MEDIA_ERROR');
+            }
+          };
+
+          try {
+            waAudio.crossOrigin = 'anonymous';
+            waAudio.src = audioUrl;
+            waAudio.load();
+          } catch (_) {
+            deactivateWebAudio(true);
+          }
+        },
+        setHighVolumeMode: function (enabled) {
+          highVolumeMode = !!enabled;
+          applyWebAudioParams();
+          if (!waActive && player && playerReady) {
+            try {
+              if (currentVolume === 0) {
+                player.mute();
+              } else {
+                player.unMute();
+                player.setVolume(currentVolume);
+              }
+            } catch (_) {}
+          }
+          logWebAudioDiag('TOGGLE_HIGH_VOLUME');
+        },
+        setEqBands: function (enabled, b0, b1, b2, b3, b4) {
+          eqEnabled = !!enabled;
+          eqGainsDb = [b0 || 0, b1 || 0, b2 || 0, b3 || 0, b4 || 0];
+          applyWebAudioParams();
+        },
         play: function () {
           var run = function () {
             if (!player || !playerReady) return;
             try {
-              if (currentVolume > 0) {
+              if (waActive && waAudio) {
+                player.mute();
+                if (audioCtx && audioCtx.state === 'suspended') {
+                  audioCtx.resume().catch(function () {});
+                }
+                waAudio.play().catch(function () {
+                  deactivateWebAudio(true);
+                });
+              } else if (currentVolume > 0) {
                 player.unMute();
                 player.setVolume(currentVolume);
               }
@@ -361,6 +616,9 @@
           }
         },
         pause: function () {
+          if (waActive && waAudio) {
+            try { waAudio.pause(); } catch (_) {}
+          }
           if (player && playerReady) {
             try { player.pauseVideo(); } catch (_) {}
           }
@@ -369,6 +627,9 @@
           }
         },
         seekTo: function (seconds) {
+          if (waActive && waAudio) {
+            try { waAudio.currentTime = seconds; } catch (_) {}
+          }
           if (player && playerReady) {
             try { player.seekTo(seconds, true); } catch (_) {}
           }
@@ -383,9 +644,12 @@
         },
         setVolume: function (vol) {
           currentVolume = Math.max(0, Math.min(100, vol));
+          applyWebAudioParams();
           if (player && playerReady) {
             try {
-              if (currentVolume === 0) {
+              if (waActive) {
+                player.mute();
+              } else if (currentVolume === 0) {
                 player.mute();
               } else {
                 player.unMute();
@@ -436,6 +700,7 @@
           }
         },
         stop: function () {
+          deactivateWebAudio(false);
           if (bgPlayer && bgReady) {
             try { bgPlayer.stopVideo(); } catch (_) {}
           }

@@ -25,6 +25,9 @@ class _EqualizerStudioSheet extends ConsumerWidget {
     final DajovAudioEqConfig eq = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.eqConfig),
     );
+    final bool highVolumeMode = ref.watch(
+      playerUiProvider.select((PlayerUiState s) => s.highVolumeMode),
+    );
     final PlayerUiNotifier notifier = ref.read(playerUiProvider.notifier);
 
     return ClipRRect(
@@ -37,7 +40,8 @@ class _EqualizerStudioSheet extends ConsumerWidget {
         ),
         child: SafeArea(
           top: false,
-          child: Padding(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 22),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -89,10 +93,12 @@ class _EqualizerStudioSheet extends ConsumerWidget {
                             builder:
                                 (BuildContext context, bool mbcActive, Widget? _) {
                               final String engineBadge = kIsWeb
-                                  ? 'Streaming Web HD'
+                                  ? (highVolumeMode
+                                      ? 'Web Audio API • Gain 1.88x • Limitador'
+                                      : 'Streaming Web HD (0 dB)')
                                   : (mbcActive
-                                      ? 'Opus 48 kHz • Float32 • MBC 3 Bandas + Limitador'
-                                      : 'Opus 48 kHz • Float32 • Headroom Anti-Clipping');
+                                      ? 'Opus 48 kHz • Float32 • Limitador Brickwall'
+                                      : 'Opus 48 kHz • Float32 • ReplayGain OFF');
                               return Text(
                                 engineBadge,
                                 style: Theme.of(context)
@@ -117,7 +123,79 @@ class _EqualizerStudioSheet extends ConsumerWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    color: highVolumeMode
+                        ? DajovColors.cyan.withValues(alpha: 0.14)
+                        : DajovColors.petrolElevated,
+                    border: Border.all(
+                      color: highVolumeMode
+                          ? DajovColors.cyanBright.withValues(alpha: 0.55)
+                          : DajovColors.hairlineBorder,
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        highVolumeMode
+                            ? Icons.volume_up_rounded
+                            : Icons.volume_down_rounded,
+                        color: highVolumeMode
+                            ? DajovColors.cyanBright
+                            : DajovColors.textSecondary,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Modo Volumen Alto (Estilo Spotify)',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelLarge
+                                  ?.copyWith(
+                                    color: DajovColors.textPrimary,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              highVolumeMode
+                                  ? (kIsWeb
+                                      ? '+5.5 dB activos (Web Audio Gain 1.88x + Limitador)'
+                                      : '+5.8 dB reales activos en tiempo real (sin clipping)')
+                                  : 'Volumen estándar de referencia (0 dB)',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: highVolumeMode
+                                        ? DajovColors.cyanBright
+                                        : DajovColors.textSecondary,
+                                    fontSize: 11.5,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch.adaptive(
+                        value: highVolumeMode,
+                        activeThumbColor: DajovColors.cyanBright,
+                        onChanged: (bool value) =>
+                            unawaited(notifier.setHighVolumeMode(value)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
