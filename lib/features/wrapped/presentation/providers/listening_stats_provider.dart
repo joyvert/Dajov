@@ -95,8 +95,32 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
     }
     _tracks.clear();
     for (final WrappedTrackStat t in loaded.topTracks) {
-      if (t.trackId.isNotEmpty) {
-        _tracks[t.trackId] = t;
+      if (t.trackId.isEmpty) continue;
+      final String k = ListeningStats.canonicalTrackKey(
+        trackId: t.trackId,
+        title: t.title,
+        artist: t.artist,
+      );
+      final WrappedTrackStat? existing = _tracks[k];
+      if (existing == null) {
+        _tracks[k] = t;
+      } else {
+        final String preferredId =
+            existing.trackId.startsWith('yt-') ? existing.trackId : t.trackId;
+        _tracks[k] = WrappedTrackStat(
+          trackId: preferredId,
+          title: existing.title.length >= t.title.length
+              ? existing.title
+              : t.title,
+          artist: existing.artist,
+          artworkUrl: existing.artworkUrl.isNotEmpty
+              ? existing.artworkUrl
+              : t.artworkUrl,
+          playCount: existing.playCount + t.playCount,
+          totalSeconds: existing.totalSeconds + t.totalSeconds,
+          album: existing.album.isNotEmpty ? existing.album : t.album,
+          genre: existing.genre.isNotEmpty ? existing.genre : t.genre,
+        );
       }
     }
     _artists.clear();
@@ -235,8 +259,13 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
     final double sec = delta.inMilliseconds / 1000.0;
     if (sec <= 0 || sec > 6.0) return;
 
-    if (_sessionTrackId != track.id) {
-      _sessionTrackId = track.id;
+    final String canonicalKey = ListeningStats.canonicalTrackKey(
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+    );
+    if (_sessionTrackId != canonicalKey) {
+      _sessionTrackId = canonicalKey;
       _sessionSecondsAccum = 0.0;
       _sessionPlayCounted = false;
     }
@@ -248,6 +277,7 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
     if (wholeSecs >= 1) {
       _unsavedSeconds -= wholeSecs;
       _addSeconds(track, wholeSecs);
+      _emitState();
     }
 
     if (!_sessionPlayCounted && _sessionSecondsAccum >= _minSecondsToCountPlay) {
@@ -258,15 +288,19 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
     }
 
     if (DateTime.now().difference(_lastPersistAt).inSeconds >= 18) {
-      _emitState();
       unawaited(_persist(force: false, allowCloudPush: false));
     }
   }
 
   void markTrackCompleted(DajovTrack track) {
     if (track.id.isEmpty) return;
-    if (_sessionTrackId != track.id || !_sessionPlayCounted) {
-      _sessionTrackId = track.id;
+    final String canonicalKey = ListeningStats.canonicalTrackKey(
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+    );
+    if (_sessionTrackId != canonicalKey || !_sessionPlayCounted) {
+      _sessionTrackId = canonicalKey;
       _sessionPlayCounted = true;
       _registerPlay(track);
     }
@@ -276,9 +310,14 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
   void _addSeconds(DajovTrack track, int seconds) {
     _totalSeconds += seconds;
     final String art = track.artworkUrl ?? '';
+    final String canonicalKey = ListeningStats.canonicalTrackKey(
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+    );
 
-    final WrappedTrackStat? existingTrack = _tracks[track.id];
-    _tracks[track.id] = existingTrack == null
+    final WrappedTrackStat? existingTrack = _tracks[canonicalKey];
+    _tracks[canonicalKey] = existingTrack == null
         ? WrappedTrackStat(
             trackId: track.id,
             title: track.title,
@@ -289,12 +328,16 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
             playCount: 0,
             totalSeconds: seconds,
           )
-        : existingTrack.copyWith(
+        : WrappedTrackStat(
+            trackId: track.id.startsWith('yt-')
+                ? track.id
+                : existingTrack.trackId,
             title: track.title,
             artist: track.artist,
+            artworkUrl: art.isNotEmpty ? art : existingTrack.artworkUrl,
             album: track.album.isNotEmpty ? track.album : existingTrack.album,
             genre: track.genre.isNotEmpty ? track.genre : existingTrack.genre,
-            artworkUrl: art.isNotEmpty ? art : existingTrack.artworkUrl,
+            playCount: existingTrack.playCount,
             totalSeconds: existingTrack.totalSeconds + seconds,
           );
 
@@ -330,8 +373,13 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
       _hourBuckets[bucket] += 1;
     }
 
-    final WrappedTrackStat? existingTrack = _tracks[track.id];
-    _tracks[track.id] = existingTrack == null
+    final String canonicalKey = ListeningStats.canonicalTrackKey(
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+    );
+    final WrappedTrackStat? existingTrack = _tracks[canonicalKey];
+    _tracks[canonicalKey] = existingTrack == null
         ? WrappedTrackStat(
             trackId: track.id,
             title: track.title,
@@ -342,11 +390,17 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
             playCount: 1,
             totalSeconds: _sessionSecondsAccum.round(),
           )
-        : existingTrack.copyWith(
-            playCount: existingTrack.playCount + 1,
+        : WrappedTrackStat(
+            trackId: track.id.startsWith('yt-')
+                ? track.id
+                : existingTrack.trackId,
+            title: existingTrack.title,
+            artist: existingTrack.artist,
+            artworkUrl: art.isNotEmpty ? art : existingTrack.artworkUrl,
             album: track.album.isNotEmpty ? track.album : existingTrack.album,
             genre: track.genre.isNotEmpty ? track.genre : existingTrack.genre,
-            artworkUrl: art.isNotEmpty ? art : existingTrack.artworkUrl,
+            playCount: existingTrack.playCount + 1,
+            totalSeconds: existingTrack.totalSeconds,
           );
 
     final String aKey = _artistKey(track.artist);
@@ -377,16 +431,16 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
     if (!ref.mounted) return;
     final List<WrappedTrackStat> sortedTracks = _tracks.values.toList()
       ..sort((WrappedTrackStat a, WrappedTrackStat b) {
-        final int byPlays = b.playCount.compareTo(a.playCount);
-        if (byPlays != 0) return byPlays;
-        return b.totalSeconds.compareTo(a.totalSeconds);
+        final int bySeconds = b.totalSeconds.compareTo(a.totalSeconds);
+        if (bySeconds != 0) return bySeconds;
+        return b.playCount.compareTo(a.playCount);
       });
 
     final List<WrappedArtistStat> sortedArtists = _artists.values.toList()
       ..sort((WrappedArtistStat a, WrappedArtistStat b) {
-        final int byPlays = b.playCount.compareTo(a.playCount);
-        if (byPlays != 0) return byPlays;
-        return b.totalSeconds.compareTo(a.totalSeconds);
+        final int bySeconds = b.totalSeconds.compareTo(a.totalSeconds);
+        if (bySeconds != 0) return bySeconds;
+        return b.playCount.compareTo(a.playCount);
       });
 
     state = ListeningStats(

@@ -198,5 +198,94 @@ void main() {
       expect(mergedSame.totalSeconds, 1800);
       expect(mergedSame.topTracks.first.playCount, 10);
     });
+
+    test('ranks tracks by real listening time (totalSeconds) and unifies duplicate IDs',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final _TestAuthProfileNotifier fakeAuth = _TestAuthProfileNotifier();
+      final ProviderContainer container = ProviderContainer(
+        overrides: [
+          authProfileProvider.overrideWith(() => fakeAuth),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final ProviderSubscription<ListeningStats> sub = container.listen(
+        listeningStatsProvider,
+        (_, __) {},
+      );
+      addTearDown(sub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final ListeningStatsNotifier stats =
+          container.read(listeningStatsProvider.notifier);
+
+      // Blinding Lights: 6 short plays of 22s = 132s total
+      final DajovTrack blinding = DajovFeaturedCatalog.showcase.first;
+      for (int i = 0; i < 6; i++) {
+        stats.recordListeningProgress(
+          track: blinding,
+          delta: const Duration(seconds: 5),
+        );
+        stats.recordListeningProgress(
+          track: blinding,
+          delta: const Duration(seconds: 5),
+        );
+        stats.recordListeningProgress(
+          track: blinding,
+          delta: const Duration(seconds: 5),
+        );
+        stats.recordListeningProgress(
+          track: blinding,
+          delta: const Duration(seconds: 5),
+        );
+        stats.recordListeningProgress(
+          track: blinding,
+          delta: const Duration(seconds: 2),
+        );
+        stats.markTrackCompleted(DajovFeaturedCatalog.showcase[1]);
+      }
+
+      // Another track played twice across iTunes ID and YouTube ID for 600s total
+      const DajovTrack dakitiItunes = DajovTrack(
+        id: 'itunes-999',
+        title: 'DÁKITI',
+        artist: 'Bad Bunny & Jhay Cortez',
+        album: 'El Último Tour del Mundo',
+        duration: Duration(minutes: 3, seconds: 34),
+      );
+      const DajovTrack dakitiYt = DajovTrack(
+        id: 'yt-TmKh7lAwnBI',
+        videoId: 'TmKh7lAwnBI',
+        title: 'DÁKITI (Official Video)',
+        artist: 'Bad Bunny',
+        album: 'El Último Tour del Mundo',
+        duration: Duration(minutes: 3, seconds: 34),
+      );
+
+      for (int i = 0; i < 60; i++) {
+        stats.recordListeningProgress(
+          track: dakitiItunes,
+          delta: const Duration(seconds: 5),
+        );
+      }
+      for (int i = 0; i < 60; i++) {
+        stats.recordListeningProgress(
+          track: dakitiYt,
+          delta: const Duration(seconds: 5),
+        );
+      }
+
+      final ListeningStats result = container.read(listeningStatsProvider);
+      expect(result.topTracks.first.title, contains('DÁKITI'));
+      expect(result.topTracks.first.totalSeconds, greaterThanOrEqualTo(600));
+      expect(result.topTracks.first.trackId, 'yt-TmKh7lAwnBI');
+      expect(
+        result.topTracks
+            .where((WrappedTrackStat t) => t.title.contains('DÁKITI'))
+            .length,
+        1,
+      );
+    });
   });
 }

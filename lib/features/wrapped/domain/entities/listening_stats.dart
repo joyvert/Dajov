@@ -306,6 +306,36 @@ class ListeningStats {
         hourBuckets: const <int>[0, 0, 0, 0],
       );
 
+  static String canonicalTrackKey({
+    required String trackId,
+    required String title,
+    required String artist,
+  }) {
+    final String cleanTitle = title
+        .toLowerCase()
+        .replaceAll(
+          RegExp(
+            r'\((?:official|audio|video|lyric|lyrics|hd|4k|visualizer)[^)]*\)|\[(?:official|audio|video|lyric|lyrics|hd|4k|visualizer)[^\]]*\]',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceAll(RegExp(r'[^a-z0-9áéíóúüñ]+'), ' ')
+        .trim();
+    final String cleanArtist = artist
+        .toLowerCase()
+        .split(
+          RegExp(r'[,•&/]|\bft\.?\b|\bfeat\.?\b|\bx\b', caseSensitive: false),
+        )
+        .first
+        .replaceAll(RegExp(r'[^a-z0-9áéíóúüñ]+'), ' ')
+        .trim();
+    if (cleanTitle.isNotEmpty && cleanArtist.isNotEmpty) {
+      return '$cleanTitle::$cleanArtist';
+    }
+    return trackId.trim().toLowerCase();
+  }
+
   /// Fusión idempotente (sin duplicar conteos) entre caché local y respaldo en
   /// la nube de la misma cuenta de usuario.
   static ListeningStats merge(ListeningStats a, ListeningStats b) {
@@ -315,20 +345,52 @@ class ListeningStats {
     final Map<String, WrappedTrackStat> mergedTracks =
         <String, WrappedTrackStat>{};
     for (final WrappedTrackStat t in a.topTracks) {
-      if (t.trackId.isNotEmpty) mergedTracks[t.trackId] = t;
+      if (t.trackId.isEmpty) continue;
+      final String k = canonicalTrackKey(
+        trackId: t.trackId,
+        title: t.title,
+        artist: t.artist,
+      );
+      final WrappedTrackStat? prev = mergedTracks[k];
+      if (prev == null) {
+        mergedTracks[k] = t;
+      } else {
+        final String preferredId =
+            prev.trackId.startsWith('yt-') ? prev.trackId : t.trackId;
+        mergedTracks[k] = WrappedTrackStat(
+          trackId: preferredId,
+          title: prev.title.length >= t.title.length ? prev.title : t.title,
+          artist: prev.artist,
+          artworkUrl: prev.artworkUrl.isNotEmpty ? prev.artworkUrl : t.artworkUrl,
+          playCount: prev.playCount + t.playCount,
+          totalSeconds: prev.totalSeconds + t.totalSeconds,
+          album: prev.album.isNotEmpty ? prev.album : t.album,
+          genre: prev.genre.isNotEmpty ? prev.genre : t.genre,
+        );
+      }
     }
     for (final WrappedTrackStat t in b.topTracks) {
       if (t.trackId.isEmpty) continue;
-      final WrappedTrackStat? prev = mergedTracks[t.trackId];
+      final String k = canonicalTrackKey(
+        trackId: t.trackId,
+        title: t.title,
+        artist: t.artist,
+      );
+      final WrappedTrackStat? prev = mergedTracks[k];
       if (prev == null) {
-        mergedTracks[t.trackId] = t;
+        mergedTracks[k] = t;
       } else {
-        mergedTracks[t.trackId] = prev.copyWith(
+        final String preferredId =
+            prev.trackId.startsWith('yt-') ? prev.trackId : t.trackId;
+        mergedTracks[k] = WrappedTrackStat(
+          trackId: preferredId,
+          title: prev.title,
+          artist: prev.artist,
+          artworkUrl: prev.artworkUrl.isNotEmpty ? prev.artworkUrl : t.artworkUrl,
           playCount: prev.playCount >= t.playCount ? prev.playCount : t.playCount,
           totalSeconds: prev.totalSeconds >= t.totalSeconds
               ? prev.totalSeconds
               : t.totalSeconds,
-          artworkUrl: prev.artworkUrl.isNotEmpty ? prev.artworkUrl : t.artworkUrl,
           album: prev.album.isNotEmpty ? prev.album : t.album,
           genre: prev.genre.isNotEmpty ? prev.genre : t.genre,
         );
@@ -371,16 +433,16 @@ class ListeningStats {
 
     final List<WrappedTrackStat> sortedTracks = mergedTracks.values.toList()
       ..sort((WrappedTrackStat x, WrappedTrackStat y) {
-        final int byPlays = y.playCount.compareTo(x.playCount);
-        if (byPlays != 0) return byPlays;
-        return y.totalSeconds.compareTo(x.totalSeconds);
+        final int bySeconds = y.totalSeconds.compareTo(x.totalSeconds);
+        if (bySeconds != 0) return bySeconds;
+        return y.playCount.compareTo(x.playCount);
       });
 
     final List<WrappedArtistStat> sortedArtists = mergedArtists.values.toList()
       ..sort((WrappedArtistStat x, WrappedArtistStat y) {
-        final int byPlays = y.playCount.compareTo(x.playCount);
-        if (byPlays != 0) return byPlays;
-        return y.totalSeconds.compareTo(x.totalSeconds);
+        final int bySeconds = y.totalSeconds.compareTo(x.totalSeconds);
+        if (bySeconds != 0) return bySeconds;
+        return y.playCount.compareTo(x.playCount);
       });
 
     int sumPlays = 0;
@@ -439,14 +501,24 @@ class ListeningStats {
             .whereType<Map<String, dynamic>>()
             .map(WrappedTrackStat.fromJson)
             .where((WrappedTrackStat t) => t.trackId.isNotEmpty)
-            .toList();
+            .toList()
+          ..sort((WrappedTrackStat x, WrappedTrackStat y) {
+            final int bySeconds = y.totalSeconds.compareTo(x.totalSeconds);
+            if (bySeconds != 0) return bySeconds;
+            return y.playCount.compareTo(x.playCount);
+          });
 
     final List<WrappedArtistStat> artists =
         ((map['topArtists'] as List<dynamic>?) ?? const <dynamic>[])
             .whereType<Map<String, dynamic>>()
             .map(WrappedArtistStat.fromJson)
             .where((WrappedArtistStat a) => a.artist.trim().isNotEmpty)
-            .toList();
+            .toList()
+          ..sort((WrappedArtistStat x, WrappedArtistStat y) {
+            final int bySeconds = y.totalSeconds.compareTo(x.totalSeconds);
+            if (bySeconds != 0) return bySeconds;
+            return y.playCount.compareTo(x.playCount);
+          });
 
     return ListeningStats(
       year: resolvedYear,

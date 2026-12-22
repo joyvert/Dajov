@@ -230,6 +230,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   int _videoRecoveryAttemptsForGeneration = 0;
   bool _isRecoveringFromEngineError = false;
   bool _isLoadingTrack = false;
+  bool _recordStatsForCurrentTrack = true;
   ResolvedMediaStreams? _activeStreams;
   final Set<String> _prefetchedTrackIds = <String>{};
   Timer? _webPollTimer;
@@ -297,6 +298,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   static const String _volumePrefKey = 'dajov_audio_volume_v1';
   static const String _crossfadePrefKey = 'dajov_audio_crossfade_sec_v1';
   static const String _highVolumePrefKey = 'dajov_audio_high_volume_v1';
+  static const String _lastTrackPrefKey = 'dajov_last_track_v1';
   static const String _eqEnabledPrefKey = 'dajov_audio_eq_enabled_v1';
   static const String _eqPresetPrefKey = 'dajov_audio_eq_preset_v1';
   static const String _eqBandsPrefKey = 'dajov_audio_eq_bands_v1';
@@ -329,7 +331,29 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
         bandsDb: eqBands,
       );
       if (!ref.mounted) return;
+      DajovTrack? restoredTrack;
+      final String? rawLastTrack = prefs.getString(_lastTrackPrefKey);
+      if (rawLastTrack != null &&
+          rawLastTrack.isNotEmpty &&
+          !state.hasActiveStream &&
+          !state.isPlaying &&
+          !_isLoadingTrack) {
+        try {
+          final Object? decodedTrack = jsonDecode(rawLastTrack);
+          if (decodedTrack is Map<String, dynamic>) {
+            final DajovTrack candidate = DajovTrack.fromJson(decodedTrack);
+            if (candidate.id.isNotEmpty && candidate.title.isNotEmpty) {
+              restoredTrack = candidate;
+            }
+          }
+        } catch (_) {}
+      }
       state = state.copyWith(
+        currentTrack: restoredTrack ?? state.currentTrack,
+        duration: restoredTrack?.duration ?? state.duration,
+        queue: restoredTrack != null
+            ? _resolveNextQueue(restoredTrack, state.queue)
+            : state.queue,
         volume: savedVol,
         isMuted: savedVol == 0.0,
         crossfadeSeconds: savedCrossfade,
@@ -611,7 +635,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
       engine.positionStream.listen((Duration position) {
         if (!ref.mounted || state.isSwitchingMode) return;
         final Duration prev = state.position;
-        if (state.isPlaying && position > prev) {
+        if (_recordStatsForCurrentTrack && state.isPlaying && position > prev) {
           final Duration delta = position - prev;
           if (delta.inMilliseconds > 0 && delta.inMilliseconds <= 5000) {
             ref.read(listeningStatsProvider.notifier).recordListeningProgress(
@@ -867,7 +891,7 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
           _webLoadStartedAt = null;
         }
 
-        if (nextPlaying && nextPos > state.position) {
+        if (_recordStatsForCurrentTrack && nextPlaying && nextPos > state.position) {
           final Duration delta = nextPos - state.position;
           if (delta.inMilliseconds > 0 && delta.inMilliseconds <= 5000) {
             ref.read(listeningStatsProvider.notifier).recordListeningProgress(
@@ -1158,11 +1182,13 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     List<DajovTrack>? queue,
     PlaybackMode? preferredMode,
     Duration? fadeInDuration,
+    bool recordStats = true,
   }) async {
     final int generation = ++_loadGeneration;
     _recoveryAttemptsForGeneration = 0;
     _videoRecoveryAttemptsForGeneration = 0;
     _isRecoveringFromEngineError = false;
+    _recordStatsForCurrentTrack = recordStats;
     _playbackWatchdogTimer?.cancel();
     _videoSwitchWatchdogTimer?.cancel();
     _videoSwitchWatchdogTimer = null;
@@ -1209,7 +1235,19 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
     );
 
     ref.read(audioHandlerProvider)?.updateNowPlaying(track);
-    ref.read(albumsProvider.notifier).recordPlayedTrack(track);
+    if (recordStats) {
+      ref.read(albumsProvider.notifier).recordPlayedTrack(track);
+      unawaited(
+        SharedPreferences.getInstance()
+            .then(
+              (SharedPreferences p) => p.setString(
+                _lastTrackPrefKey,
+                jsonEncode(track.toJson()),
+              ),
+            )
+            .catchError((Object _) => false),
+      );
+    }
     _broadcastToListenRoomIfHost();
 
     // 1) Si existe descarga local offline en Android/Windows:
@@ -2010,9 +2048,11 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
   }
 
   Future<void> _handleTrackCompleted() async {
-    ref
-        .read(listeningStatsProvider.notifier)
-        .markTrackCompleted(state.currentTrack);
+    if (_recordStatsForCurrentTrack) {
+      ref
+          .read(listeningStatsProvider.notifier)
+          .markTrackCompleted(state.currentTrack);
+    }
     switch (state.repeatMode) {
       case PlaybackRepeatMode.one:
         seekTo(Duration.zero);

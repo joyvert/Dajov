@@ -300,6 +300,7 @@ class _DajovWrappedStoriesSheetState
     ListeningStats stats,
     int index, {
     PlaybackMode? preferredMode,
+    bool recordStats = true,
   }) {
     final List<DajovTrack> queue = _buildTracksFromStats(stats);
     if (queue.isEmpty) return;
@@ -309,6 +310,7 @@ class _DajovWrappedStoriesSheetState
             queue[safeIndex],
             queue: queue,
             preferredMode: preferredMode,
+            recordStats: recordStats,
           ),
     );
   }
@@ -552,6 +554,7 @@ class _DajovWrappedStoriesSheetState
                         stats,
                         0,
                         preferredMode: PlaybackMode.video,
+                        recordStats: false,
                       );
                     },
                   ),
