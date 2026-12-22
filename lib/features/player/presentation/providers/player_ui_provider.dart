@@ -576,6 +576,16 @@ class PlayerUiNotifier extends Notifier<PlayerUiState> {
           _webLoadStartedAt = null;
         }
 
+        if (nextPlaying && nextPos > state.position) {
+          final Duration delta = nextPos - state.position;
+          if (delta.inMilliseconds > 0 && delta.inMilliseconds <= 5000) {
+            ref.read(listeningStatsProvider.notifier).recordListeningProgress(
+                  track: state.currentTrack,
+                  delta: delta,
+                );
+          }
+        }
+
         final bool changed = state.isPlaying != nextPlaying ||
             state.isBuffering != nextBuffering ||
             state.duration != nextDur ||

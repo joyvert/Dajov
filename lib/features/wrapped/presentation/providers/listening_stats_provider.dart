@@ -126,12 +126,16 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
             title: track.title,
             artist: track.artist,
             artworkUrl: art,
+            album: track.album,
+            genre: track.genre,
             playCount: 0,
             totalSeconds: seconds,
           )
         : existingTrack.copyWith(
             title: track.title,
             artist: track.artist,
+            album: track.album.isNotEmpty ? track.album : existingTrack.album,
+            genre: track.genre.isNotEmpty ? track.genre : existingTrack.genre,
             artworkUrl: art.isNotEmpty ? art : existingTrack.artworkUrl,
             totalSeconds: existingTrack.totalSeconds + seconds,
           );
@@ -146,12 +150,16 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
               playCount: 0,
               totalSeconds: seconds,
               artworkUrl: art,
+              topSongTitle: track.title,
             )
           : existingArtist.copyWith(
               totalSeconds: existingArtist.totalSeconds + seconds,
               artworkUrl: existingArtist.artworkUrl.isNotEmpty
                   ? existingArtist.artworkUrl
                   : art,
+              topSongTitle: existingArtist.topSongTitle.isNotEmpty
+                  ? existingArtist.topSongTitle
+                  : track.title,
             );
     }
   }
@@ -171,11 +179,15 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
             title: track.title,
             artist: track.artist,
             artworkUrl: art,
+            album: track.album,
+            genre: track.genre,
             playCount: 1,
             totalSeconds: _sessionSecondsAccum.round(),
           )
         : existingTrack.copyWith(
             playCount: existingTrack.playCount + 1,
+            album: track.album.isNotEmpty ? track.album : existingTrack.album,
+            genre: track.genre.isNotEmpty ? track.genre : existingTrack.genre,
             artworkUrl: art.isNotEmpty ? art : existingTrack.artworkUrl,
           );
 
@@ -189,12 +201,14 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
               playCount: 1,
               totalSeconds: _sessionSecondsAccum.round(),
               artworkUrl: art,
+              topSongTitle: track.title,
             )
           : existingArtist.copyWith(
               playCount: existingArtist.playCount + 1,
               artworkUrl: existingArtist.artworkUrl.isNotEmpty
                   ? existingArtist.artworkUrl
                   : art,
+              topSongTitle: track.title,
             );
     }
 

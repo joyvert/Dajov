@@ -676,18 +676,20 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
                   ),
                   const SizedBox(height: 8),
                 ],
-                _AccountOptionTile(
-                  icon: Icons.auto_awesome_rounded,
-                  title: 'Tu Dajov Wrapped ${wrappedStats.year}',
-                  subtitle: wrappedStats.hasRealData
-                      ? '${wrappedStats.totalMinutes} min • ${wrappedStats.totalPlays} reproducciones • Toca para abrir'
-                      : 'Vista previa interactiva con canciones de ejemplo',
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    unawaited(showDajovWrappedSheet(context));
-                  },
-                ),
-                const SizedBox(height: 8),
+                if (isDajovWrappedSeasonActive()) ...<Widget>[
+                  _AccountOptionTile(
+                    icon: Icons.auto_awesome_rounded,
+                    title: 'Tu Dajov Wrapped ${wrappedStats.year}',
+                    subtitle: wrappedStats.hasRealData
+                        ? '${wrappedStats.totalMinutes} min • ${wrappedStats.totalPlays} reproducciones • Toca para abrir'
+                        : 'Vista previa interactiva con canciones de ejemplo',
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      unawaited(showDajovWrappedSheet(context));
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 _AccountOptionTile(
                   icon: Icons.palette_rounded,
                   title: 'Tema de color',

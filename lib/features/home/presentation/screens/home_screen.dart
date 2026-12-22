@@ -18,6 +18,7 @@ import 'package:dajov/features/player/presentation/providers/player_ui_provider.
 import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/profile/presentation/widgets/profile_auth_sheet.dart';
 import 'package:dajov/features/search/presentation/providers/search_providers.dart';
+import 'package:dajov/features/wrapped/presentation/widgets/wrapped_home_banner.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -479,6 +480,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             .refresh(forceFresh: true),
                       ),
                     ),
+                    const WrappedHomeBanner(compact: true),
                     if (!isOnlyMine && liveTracks.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 18),
                       _SectionHeader(
@@ -585,6 +587,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             .refresh(forceFresh: true),
                       ),
                     ),
+                    const WrappedHomeBanner(compact: false),
                     const SizedBox(height: 18),
                     GridView.builder(
                       shrinkWrap: true,

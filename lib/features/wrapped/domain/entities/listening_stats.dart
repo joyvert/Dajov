@@ -1,5 +1,16 @@
 import 'package:flutter/foundation.dart';
 
+/// Mientras esté en `true`, mantiene visible Dajov Wrapped para pruebas y
+/// mejoras de diseño. Al pasarlo a `false`, solo aparecerá automáticamente del
+/// 10 al 31 de diciembre de cada año.
+const bool kForceWrappedVisibleForTesting = true;
+
+bool isDajovWrappedSeasonActive([DateTime? now]) {
+  if (kForceWrappedVisibleForTesting) return true;
+  final DateTime current = now ?? DateTime.now();
+  return current.month == 12 && current.day >= 10 && current.day <= 31;
+}
+
 @immutable
 class WrappedTrackStat {
   const WrappedTrackStat({
@@ -9,6 +20,8 @@ class WrappedTrackStat {
     required this.artworkUrl,
     required this.playCount,
     required this.totalSeconds,
+    this.album = '',
+    this.genre = '',
   });
 
   final String trackId;
@@ -17,6 +30,8 @@ class WrappedTrackStat {
   final String artworkUrl;
   final int playCount;
   final int totalSeconds;
+  final String album;
+  final String genre;
 
   int get totalMinutes => (totalSeconds / 60).round();
 
@@ -26,6 +41,8 @@ class WrappedTrackStat {
     String? artworkUrl,
     String? title,
     String? artist,
+    String? album,
+    String? genre,
   }) {
     return WrappedTrackStat(
       trackId: trackId,
@@ -34,6 +51,8 @@ class WrappedTrackStat {
       artworkUrl: artworkUrl ?? this.artworkUrl,
       playCount: playCount ?? this.playCount,
       totalSeconds: totalSeconds ?? this.totalSeconds,
+      album: album ?? this.album,
+      genre: genre ?? this.genre,
     );
   }
 
@@ -44,6 +63,8 @@ class WrappedTrackStat {
         'artworkUrl': artworkUrl,
         'playCount': playCount,
         'totalSeconds': totalSeconds,
+        'album': album,
+        'genre': genre,
       };
 
   static WrappedTrackStat fromJson(Map<String, dynamic> map) {
@@ -54,6 +75,8 @@ class WrappedTrackStat {
       artworkUrl: (map['artworkUrl'] as String?) ?? '',
       playCount: (map['playCount'] as num?)?.toInt() ?? 0,
       totalSeconds: (map['totalSeconds'] as num?)?.toInt() ?? 0,
+      album: (map['album'] as String?) ?? '',
+      genre: (map['genre'] as String?) ?? '',
     );
   }
 }
@@ -65,12 +88,14 @@ class WrappedArtistStat {
     required this.playCount,
     required this.totalSeconds,
     this.artworkUrl = '',
+    this.topSongTitle = '',
   });
 
   final String artist;
   final int playCount;
   final int totalSeconds;
   final String artworkUrl;
+  final String topSongTitle;
 
   int get totalMinutes => (totalSeconds / 60).round();
 
@@ -78,12 +103,14 @@ class WrappedArtistStat {
     int? playCount,
     int? totalSeconds,
     String? artworkUrl,
+    String? topSongTitle,
   }) {
     return WrappedArtistStat(
       artist: artist,
       playCount: playCount ?? this.playCount,
       totalSeconds: totalSeconds ?? this.totalSeconds,
       artworkUrl: artworkUrl ?? this.artworkUrl,
+      topSongTitle: topSongTitle ?? this.topSongTitle,
     );
   }
 
@@ -92,6 +119,7 @@ class WrappedArtistStat {
         'playCount': playCount,
         'totalSeconds': totalSeconds,
         'artworkUrl': artworkUrl,
+        'topSongTitle': topSongTitle,
       };
 
   static WrappedArtistStat fromJson(Map<String, dynamic> map) {
@@ -100,8 +128,28 @@ class WrappedArtistStat {
       playCount: (map['playCount'] as num?)?.toInt() ?? 0,
       totalSeconds: (map['totalSeconds'] as num?)?.toInt() ?? 0,
       artworkUrl: (map['artworkUrl'] as String?) ?? '',
+      topSongTitle: (map['topSongTitle'] as String?) ?? '',
     );
   }
+}
+
+@immutable
+class WrappedAlbumStat {
+  const WrappedAlbumStat({
+    required this.title,
+    required this.artist,
+    required this.artworkUrl,
+    required this.playCount,
+    required this.totalSeconds,
+  });
+
+  final String title;
+  final String artist;
+  final String artworkUrl;
+  final int playCount;
+  final int totalSeconds;
+
+  int get totalMinutes => (totalSeconds / 60).round();
 }
 
 @immutable
@@ -113,6 +161,7 @@ class ListeningStats {
     required this.topTracks,
     required this.topArtists,
     required this.hourBuckets,
+    this.topGenres = const <String>[],
     this.isDemo = false,
   });
 
@@ -123,12 +172,72 @@ class ListeningStats {
   final List<WrappedArtistStat> topArtists;
   /// 4 franjas: [0] Madrugada (0-5), [1] Mañana (6-11), [2] Tarde (12-17), [3] Noche (18-23)
   final List<int> hourBuckets;
+  final List<String> topGenres;
   final bool isDemo;
 
   int get totalMinutes => (totalSeconds / 60).round();
   int get uniqueTracksCount => topTracks.length;
   int get uniqueArtistsCount => topArtists.length;
   bool get hasRealData => !isDemo && totalPlays > 0;
+
+  List<String> get effectiveTopGenres {
+    if (topGenres.isNotEmpty) return topGenres;
+    final Map<String, int> counts = <String, int>{};
+    for (final WrappedTrackStat t in topTracks) {
+      final String g = t.genre.trim();
+      if (g.isNotEmpty && g.toLowerCase() != 'todo') {
+        counts[g] = (counts[g] ?? 0) + (t.playCount > 0 ? t.playCount : 1);
+      }
+    }
+    final List<MapEntry<String, int>> sorted = counts.entries.toList()
+      ..sort(
+        (MapEntry<String, int> a, MapEntry<String, int> b) =>
+            b.value.compareTo(a.value),
+      );
+    if (sorted.isNotEmpty) {
+      return sorted.take(5).map((MapEntry<String, int> e) => e.key).toList();
+    }
+    return const <String>[
+      'Electropop',
+      'Urbano latino',
+      'Pop global',
+      'Synthwave',
+      'Rock alternativo',
+    ];
+  }
+
+  List<WrappedAlbumStat> get topAlbums {
+    final Map<String, WrappedAlbumStat> grouped = <String, WrappedAlbumStat>{};
+    for (final WrappedTrackStat t in topTracks) {
+      final String rawAlbum = t.album.trim();
+      final String albumTitle =
+          (rawAlbum.isEmpty || rawAlbum.toLowerCase() == 'dajov hd')
+              ? '${t.title} • Single'
+              : rawAlbum;
+      final String key = albumTitle.toLowerCase();
+      final WrappedAlbumStat? prev = grouped[key];
+      grouped[key] = prev == null
+          ? WrappedAlbumStat(
+              title: albumTitle,
+              artist: t.artist,
+              artworkUrl: t.artworkUrl,
+              playCount: t.playCount,
+              totalSeconds: t.totalSeconds,
+            )
+          : WrappedAlbumStat(
+              title: prev.title,
+              artist: prev.artist,
+              artworkUrl:
+                  prev.artworkUrl.isNotEmpty ? prev.artworkUrl : t.artworkUrl,
+              playCount: prev.playCount + t.playCount,
+              totalSeconds: prev.totalSeconds + t.totalSeconds,
+            );
+    }
+    final List<WrappedAlbumStat> list = grouped.values.toList()
+      ..sort((WrappedAlbumStat a, WrappedAlbumStat b) =>
+          b.totalSeconds.compareTo(a.totalSeconds));
+    return list.take(5).toList(growable: false);
+  }
 
   int get dominantBucketIndex {
     if (hourBuckets.length < 4) return 3;
@@ -159,26 +268,26 @@ class ListeningStats {
   String get listenerArchetype {
     switch (dominantBucketIndex) {
       case 0:
-        return 'Explorador Nocturno';
+        return 'Alquimista de Madrugada';
       case 1:
-        return 'Energía de Mañana';
+        return 'Impulso Solar';
       case 2:
-        return 'Piloto de la Tarde';
+        return 'Frecuencia de Atardecer';
       default:
-        return 'Maestro del Afterhours';
+        return 'Magnetismo Nocturno';
     }
   }
 
   String get archetypeDescription {
     switch (dominantBucketIndex) {
       case 0:
-        return 'Tus mejores sesiones nacen cuando todos duermen y el volumen manda.';
+        return 'Melodías hipnóticas cuando la ciudad duerme y cada nota suena el doble de intensa.';
       case 1:
-        return 'Arrancas el día con ritmo y conviertes cada mañana en tu banda sonora.';
+        return 'Arrancas el día con energía pura y conviertes cada mañana en tu escenario principal.';
       case 2:
-        return 'Tu pico musical aparece entre tareas, salidas y energía de media tarde.';
+        return 'Tu química musical explota a media tarde con ritmos que no dejan caer el ánimo.';
       default:
-        return 'Cuando cae el sol es cuando Dajov cobra vida en tus audífonos.';
+        return 'Cuando cae la noche tus audífonos desbloquean tu verdadera dimensión sonora.';
     }
   }
 
@@ -194,82 +303,104 @@ class ListeningStats {
   /// Muestra interactiva con canciones de ejemplo para probar animaciones y fluidez.
   static ListeningStats demo(int year) => ListeningStats(
         year: year,
-        totalPlays: 486,
-        totalSeconds: 486 * 204,
+        totalPlays: 1420,
+        totalSeconds: 16881 * 60,
         isDemo: true,
-        hourBuckets: const <int>[64, 92, 138, 192],
+        hourBuckets: const <int>[180, 240, 390, 610],
+        topGenres: const <String>[
+          'Electropop',
+          'Urbano latino',
+          'Synthwave',
+          'Pop rap',
+          'Indie alternativo',
+        ],
         topTracks: const <WrappedTrackStat>[
           WrappedTrackStat(
-            trackId: 'demo-blinding-lights',
+            trackId: '4NRXx6U8ABQ',
             title: 'Blinding Lights',
             artist: 'The Weeknd',
+            album: 'After Hours',
+            genre: 'Synthwave',
             artworkUrl: 'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
-            playCount: 68,
-            totalSeconds: 68 * 200,
+            playCount: 94,
+            totalSeconds: 94 * 200,
           ),
           WrappedTrackStat(
-            trackId: 'demo-levels',
+            trackId: '_ovdm2yX4MA',
             title: 'Levels',
             artist: 'Avicii',
+            album: 'True • EDM Classics',
+            genre: 'Electropop',
             artworkUrl: 'https://i.ytimg.com/vi/_ovdm2yX4MA/hqdefault.jpg',
-            playCount: 54,
-            totalSeconds: 54 * 198,
+            playCount: 78,
+            totalSeconds: 78 * 198,
           ),
           WrappedTrackStat(
-            trackId: 'demo-as-it-was',
+            trackId: 'H5v3kku4y6Q',
             title: 'As It Was',
             artist: 'Harry Styles',
+            album: "Harry's House",
+            genre: 'Pop global',
             artworkUrl: 'https://i.ytimg.com/vi/H5v3kku4y6Q/hqdefault.jpg',
-            playCount: 47,
-            totalSeconds: 47 * 167,
+            playCount: 65,
+            totalSeconds: 65 * 167,
           ),
           WrappedTrackStat(
-            trackId: 'demo-titi',
+            trackId: 'Cr8K88UcO0s',
             title: 'Tití Me Preguntó',
             artist: 'Bad Bunny',
+            album: 'Un Verano Sin Ti',
+            genre: 'Urbano latino',
             artworkUrl: 'https://i.ytimg.com/vi/Cr8K88UcO0s/hqdefault.jpg',
-            playCount: 39,
-            totalSeconds: 39 * 243,
+            playCount: 57,
+            totalSeconds: 57 * 243,
           ),
           WrappedTrackStat(
-            trackId: 'demo-instant-crush',
+            trackId: 'a5uQMwRMHcs',
             title: 'Instant Crush',
             artist: 'Daft Punk',
+            album: 'Random Access Memories',
+            genre: 'Electropop',
             artworkUrl: 'https://i.ytimg.com/vi/a5uQMwRMHcs/hqdefault.jpg',
-            playCount: 33,
-            totalSeconds: 33 * 337,
+            playCount: 49,
+            totalSeconds: 49 * 337,
           ),
         ],
         topArtists: const <WrappedArtistStat>[
           WrappedArtistStat(
             artist: 'The Weeknd',
-            playCount: 112,
-            totalSeconds: 112 * 212,
+            playCount: 286,
+            totalSeconds: 959 * 60,
             artworkUrl: 'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+            topSongTitle: 'Blinding Lights',
           ),
           WrappedArtistStat(
             artist: 'Avicii',
-            playCount: 84,
-            totalSeconds: 84 * 205,
+            playCount: 214,
+            totalSeconds: 712 * 60,
             artworkUrl: 'https://i.ytimg.com/vi/_ovdm2yX4MA/hqdefault.jpg',
+            topSongTitle: 'Levels',
           ),
           WrappedArtistStat(
             artist: 'Bad Bunny',
-            playCount: 73,
-            totalSeconds: 73 * 228,
+            playCount: 178,
+            totalSeconds: 640 * 60,
             artworkUrl: 'https://i.ytimg.com/vi/Cr8K88UcO0s/hqdefault.jpg',
+            topSongTitle: 'Tití Me Preguntó',
           ),
           WrappedArtistStat(
             artist: 'Daft Punk',
-            playCount: 59,
-            totalSeconds: 59 * 265,
+            playCount: 142,
+            totalSeconds: 518 * 60,
             artworkUrl: 'https://i.ytimg.com/vi/a5uQMwRMHcs/hqdefault.jpg',
+            topSongTitle: 'Instant Crush',
           ),
           WrappedArtistStat(
             artist: 'Harry Styles',
-            playCount: 47,
-            totalSeconds: 47 * 172,
+            playCount: 119,
+            totalSeconds: 410 * 60,
             artworkUrl: 'https://i.ytimg.com/vi/H5v3kku4y6Q/hqdefault.jpg',
+            topSongTitle: 'As It Was',
           ),
         ],
       );
@@ -279,6 +410,7 @@ class ListeningStats {
         'totalPlays': totalPlays,
         'totalSeconds': totalSeconds,
         'hourBuckets': hourBuckets,
+        'topGenres': topGenres,
         'topTracks': topTracks.map((WrappedTrackStat t) => t.toJson()).toList(),
         'topArtists':
             topArtists.map((WrappedArtistStat a) => a.toJson()).toList(),
@@ -295,6 +427,12 @@ class ListeningStats {
       }
       return 0;
     });
+
+    final List<String> genres =
+        ((map['topGenres'] as List<dynamic>?) ?? const <dynamic>[])
+            .whereType<String>()
+            .where((String s) => s.trim().isNotEmpty)
+            .toList();
 
     final List<WrappedTrackStat> tracks =
         ((map['topTracks'] as List<dynamic>?) ?? const <dynamic>[])
@@ -315,6 +453,7 @@ class ListeningStats {
       totalPlays: (map['totalPlays'] as num?)?.toInt() ?? 0,
       totalSeconds: (map['totalSeconds'] as num?)?.toInt() ?? 0,
       hourBuckets: buckets,
+      topGenres: genres,
       topTracks: tracks,
       topArtists: artists,
     );
