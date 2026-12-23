@@ -143,7 +143,7 @@ Future<void> showProfileAuthSheet(BuildContext context) {
       );
       return SlideTransition(
         position: Tween<Offset>(
-          begin: const Offset(1.0, 0.0),
+          begin: const Offset(-1.0, 0.0),
           end: Offset.zero,
         ).animate(curved),
         child: FadeTransition(
@@ -1007,7 +1007,7 @@ class _RightProfileDrawerState extends ConsumerState<_RightProfileDrawer> {
     final double drawerWidth = (screenWidth * 0.86).clamp(290.0, 392.0);
 
     return Align(
-      alignment: Alignment.centerRight,
+      alignment: Alignment.centerLeft,
       child: Material(
         color: Colors.transparent,
         child: Container(
@@ -1016,14 +1016,14 @@ class _RightProfileDrawerState extends ConsumerState<_RightProfileDrawer> {
           decoration: BoxDecoration(
             color: DajovColors.petrolDark,
             borderRadius: const BorderRadius.horizontal(
-              left: Radius.circular(28),
+              right: Radius.circular(28),
             ),
             border: Border(
-              left: BorderSide(color: DajovColors.glassBorder, width: 1.1),
+              right: BorderSide(color: DajovColors.glassBorder, width: 1.1),
             ),
             gradient: LinearGradient(
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
               colors: <Color>[
                 DajovColors.cyan.withValues(alpha: 0.10),
                 DajovColors.petrolDark,
@@ -1035,12 +1035,12 @@ class _RightProfileDrawerState extends ConsumerState<_RightProfileDrawer> {
               BoxShadow(
                 color: Colors.black.withValues(alpha: 0.6),
                 blurRadius: 32,
-                offset: const Offset(-10, 0),
+                offset: const Offset(10, 0),
               ),
             ],
           ),
           child: SafeArea(
-            left: false,
+            right: false,
             child: SingleChildScrollView(
               physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),

@@ -1724,20 +1724,12 @@ class _Chapter4CoverMatrixVideoRevealState
   static const int _cols = 5;
   static const int _rows = 7;
   static const int _totalCells = _cols * _rows;
-  static const int _targetCol = 2;
-  static const int _targetRow = 3;
-  static const int _targetIdx = _targetRow * _cols + _targetCol;
 
-  static const List<Offset> _tourWaypoints = <Offset>[
-    Offset(0.6, 1.0),
-    Offset(3.5, 1.3),
-    Offset(1.0, 3.2),
-    Offset(3.7, 4.9),
-    Offset(1.1, 5.2),
-    Offset(3.2, 2.7),
-    Offset(1.5, 2.2),
-    Offset(2.0, 3.0),
-  ];
+  late final int _targetCol;
+  late final int _targetRow;
+  late final int _targetIdx;
+  late final List<Offset> _tourWaypoints;
+  late final int _shuffleSeed;
 
   late final AnimationController _sequenceController;
   late final AnimationController _kenBurnsController;
@@ -1747,6 +1739,17 @@ class _Chapter4CoverMatrixVideoRevealState
   @override
   void initState() {
     super.initState();
+    final math.Random rng = math.Random();
+    _targetCol = rng.nextInt(_cols);
+    _targetRow = rng.nextInt(_rows);
+    _targetIdx = _targetRow * _cols + _targetCol;
+    _shuffleSeed = rng.nextInt(1 << 20);
+    _tourWaypoints = _buildRandomTourWaypoints(
+      rng,
+      targetCol: _targetCol,
+      targetRow: _targetRow,
+    );
+
     _prebuiltTiles = _buildCachedTileWidgets();
     _sequenceController = AnimationController(
       vsync: this,
@@ -1764,6 +1767,31 @@ class _Chapter4CoverMatrixVideoRevealState
     unawaited(_sequenceController.forward());
   }
 
+  List<Offset> _buildRandomTourWaypoints(
+    math.Random rng, {
+    required int targetCol,
+    required int targetRow,
+  }) {
+    final List<Offset> anchors = <Offset>[
+      Offset(0.5 + rng.nextDouble() * 1.1, 0.7 + rng.nextDouble() * 1.3),
+      Offset(2.7 + rng.nextDouble() * 1.4, 0.7 + rng.nextDouble() * 1.3),
+      Offset(0.5 + rng.nextDouble() * 1.2, 2.5 + rng.nextDouble() * 1.4),
+      Offset(2.7 + rng.nextDouble() * 1.4, 4.3 + rng.nextDouble() * 1.5),
+      Offset(0.5 + rng.nextDouble() * 1.2, 4.5 + rng.nextDouble() * 1.5),
+      Offset(2.5 + rng.nextDouble() * 1.4, 2.1 + rng.nextDouble() * 1.4),
+    ]..shuffle(rng);
+
+    // Asegurar un anteúltimo salto alejado del destino para que el cierre sea sorpresivo.
+    final double penultCol = targetCol < 2 ? 3.3 : 0.7;
+    final double penultRow = targetRow < 3 ? 4.8 : 1.2;
+
+    return <Offset>[
+      ...anchors,
+      Offset(penultCol, penultRow),
+      Offset(targetCol.toDouble(), targetRow.toDouble()),
+    ];
+  }
+
   @override
   void didUpdateWidget(covariant _Chapter4CoverMatrixVideoReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -1777,12 +1805,20 @@ class _Chapter4CoverMatrixVideoRevealState
     final String topUrl = widget.stats.topTracks.isNotEmpty
         ? widget.stats.topTracks.first.artworkUrl
         : '';
-    final List<String> pool = widget.artworkPool.isNotEmpty
-        ? widget.artworkPool
-        : <String>[topUrl];
+    final List<String> decoys = widget.artworkPool
+        .where((String u) => u.trim().isNotEmpty && u.trim() != topUrl.trim())
+        .toList(growable: true);
+    if (decoys.isEmpty) {
+      decoys.add(topUrl);
+    } else {
+      decoys.shuffle(math.Random(_shuffleSeed));
+    }
 
+    int decoyCursor = 0;
     return List<Widget>.generate(_totalCells, (int idx) {
-      final String url = idx == _targetIdx ? topUrl : pool[idx % pool.length];
+      final String url = idx == _targetIdx
+          ? topUrl
+          : decoys[(decoyCursor++) % decoys.length];
       return RepaintBoundary(
         child: ClipRRect(
           borderRadius: BorderRadius.circular(6),
