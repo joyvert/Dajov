@@ -117,25 +117,57 @@ class AccountAvatarButton extends ConsumerWidget {
 }
 
 Future<void> showProfileAuthSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
+  return showGeneralDialog<void>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: Colors.transparent,
-    builder: (BuildContext sheetContext) {
-      return const _ProfileAuthSheet();
+    barrierDismissible: true,
+    barrierLabel: 'Cerrar menú',
+    barrierColor: Colors.black.withValues(alpha: 0.62),
+    transitionDuration: const Duration(milliseconds: 280),
+    pageBuilder: (
+      BuildContext dialogContext,
+      Animation<double> animation,
+      Animation<double> secondaryAnimation,
+    ) {
+      return const _RightProfileDrawer();
+    },
+    transitionBuilder: (
+      BuildContext dialogContext,
+      Animation<double> animation,
+      Animation<double> secondaryAnimation,
+      Widget child,
+    ) {
+      final CurvedAnimation curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1.0, 0.0),
+          end: Offset.zero,
+        ).animate(curved),
+        child: FadeTransition(
+          opacity: Tween<double>(begin: 0.75, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
     },
   );
 }
 
-class _ProfileAuthSheet extends ConsumerStatefulWidget {
-  const _ProfileAuthSheet();
+enum _DrawerSection { root, profile, settings }
+
+class _RightProfileDrawer extends ConsumerStatefulWidget {
+  const _RightProfileDrawer();
 
   @override
-  ConsumerState<_ProfileAuthSheet> createState() => _ProfileAuthSheetState();
+  ConsumerState<_RightProfileDrawer> createState() =>
+      _RightProfileDrawerState();
 }
 
-class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
+class _RightProfileDrawerState extends ConsumerState<_RightProfileDrawer> {
   final ImagePicker _imagePicker = ImagePicker();
+  _DrawerSection _section = _DrawerSection.root;
 
   String _detectImageMime(Uint8List bytes) {
     if (bytes.length >= 4 &&
@@ -421,6 +453,549 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
     );
   }
 
+  void _goToSection(_DrawerSection next) {
+    if (_section == next) return;
+    setState(() => _section = next);
+  }
+
+  Widget _buildDrawerHeader(
+    BuildContext context,
+    AuthProfileState authState,
+    int albumsCount,
+    int favoritesCount,
+    int dedicationsCount,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            GestureDetector(
+              onTap: authState.isSignedInToCloud
+                  ? () => unawaited(_pickAndUpdateProfilePhoto())
+                  : null,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: <Widget>[
+                  if (authState.isSignedInToCloud)
+                    UserProfileAvatar(
+                      initials: authState.profile.initials,
+                      photoUrl: authState.profile.photoUrl,
+                      size: 54,
+                    )
+                  else
+                    Container(
+                      width: 54,
+                      height: 54,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: DajovColors.petrolElevated,
+                        border: Border.all(
+                          color: DajovColors.glassBorder,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: const Icon(
+                        Icons.person_rounded,
+                        color: DajovColors.textPrimary,
+                        size: 26,
+                      ),
+                    ),
+                  if (authState.isSignedInToCloud)
+                    Positioned(
+                      right: -2,
+                      bottom: -2,
+                      child: Container(
+                        width: 21,
+                        height: 21,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: DajovColors.cyan,
+                          border: Border.all(
+                            color: DajovColors.petrolDark,
+                            width: 2,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.camera_alt_rounded,
+                          size: 11,
+                          color: DajovColors.petrolDark,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    authState.profile.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    authState.profile.email,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: DajovColors.cyanBright,
+                          fontSize: 11.5,
+                        ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Cerrar menú',
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const Icon(
+                Icons.close_rounded,
+                color: DajovColors.textSecondary,
+                size: 22,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: authState.isSignedInToCloud
+                    ? DajovColors.cyan.withValues(alpha: 0.16)
+                    : DajovColors.petrolElevated,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: authState.isSignedInToCloud
+                      ? DajovColors.cyan.withValues(alpha: 0.6)
+                      : DajovColors.glassBorder,
+                ),
+              ),
+              child: Text(
+                authState.isSignedInToCloud ? 'Google Cloud' : 'Modo Local',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: DajovColors.cyanBright,
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _ProfileStatPill(
+                label: 'Álbumes',
+                value: '$albumsCount',
+                onTap: () {
+                  Navigator.of(context).pop();
+                  ref
+                      .read(navigationProvider.notifier)
+                      .openLibrarySection(LibrarySection.albums);
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _ProfileStatPill(
+                label: 'Favoritas',
+                value: '$favoritesCount',
+                onTap: () {
+                  Navigator.of(context).pop();
+                  ref
+                      .read(navigationProvider.notifier)
+                      .openLibrarySection(LibrarySection.favorites);
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _ProfileStatPill(
+                label: 'Dedicatorias',
+                value: '$dedicationsCount',
+                onTap: () {
+                  Navigator.of(context).pop();
+                  ref
+                      .read(navigationProvider.notifier)
+                      .openLibrarySection(LibrarySection.dedications);
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSubmenuBar(BuildContext context, String title) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(
+        children: <Widget>[
+          Material(
+            color: DajovColors.petrolElevated.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              onTap: () => _goToSection(_DrawerSection.root),
+              borderRadius: BorderRadius.circular(12),
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(
+                  Icons.arrow_back_rounded,
+                  size: 20,
+                  color: DajovColors.textPrimary,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: DajovColors.textPrimary,
+                  ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRootMenu(
+    BuildContext context, {
+    required AuthProfileState authState,
+    required AuthProfileNotifier notifier,
+    required DajovThemePreset activeTheme,
+    required ListeningStats wrappedStats,
+    required AppUpdateState updateState,
+  }) {
+    return Column(
+      key: const ValueKey<_DrawerSection>(_DrawerSection.root),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _AccountOptionTile(
+          icon: Icons.person_outline_rounded,
+          title: 'Perfil',
+          subtitle: 'Foto de perfil, nombre de usuario y tema de color',
+          onTap: () => _goToSection(_DrawerSection.profile),
+        ),
+        const SizedBox(height: 10),
+        _AccountOptionTile(
+          icon: Icons.settings_outlined,
+          title: 'Configuraciones',
+          subtitle: 'Tema, actualizar, sonido, salas, crossfade y notificaciones',
+          trailing: updateState.hasUpdate
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: DajovColors.cyan,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'NUEVA',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: DajovColors.petrolDark,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 10,
+                            ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      color: DajovColors.textMuted,
+                    ),
+                  ],
+                )
+              : null,
+          onTap: () => _goToSection(_DrawerSection.settings),
+        ),
+        if (isDajovWrappedSeasonActive()) ...<Widget>[
+          const SizedBox(height: 10),
+          _AccountOptionTile(
+            icon: Icons.auto_awesome_rounded,
+            title: 'Tu Dajov Wrapped ${wrappedStats.year}',
+            subtitle: wrappedStats.hasEnoughDataForWrapped
+                ? '${wrappedStats.totalMinutes} min • ${wrappedStats.totalPlays} reproducciones'
+                : 'Progreso: ${wrappedStats.uniqueTracksCount}/$kMinUniqueTracksForWrapped canciones',
+            onTap: () {
+              final BuildContext rootContext =
+                  Navigator.of(context, rootNavigator: true).context;
+              Navigator.of(context).pop();
+              unawaited(showDajovWrappedSheet(rootContext));
+            },
+          ),
+        ],
+        const SizedBox(height: 22),
+        if (authState.isSignedInToCloud)
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: DajovColors.error.withValues(alpha: 0.16),
+              foregroundColor: DajovColors.error,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: DajovColors.error.withValues(alpha: 0.5),
+                ),
+              ),
+            ),
+            onPressed: () => unawaited(_handleSignOut()),
+            icon: const Icon(Icons.logout_rounded, size: 20),
+            label: const Text('Cerrar sesión'),
+          )
+        else
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: DajovColors.cyan,
+              foregroundColor: DajovColors.petrolDark,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            onPressed: authState.isAuthenticating
+                ? null
+                : () => unawaited(notifier.signInWithGoogle()),
+            icon: const Icon(Icons.login_rounded, size: 20),
+            label: const Text(
+              'Continuar con Google',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildProfileSubmenu(
+    BuildContext context, {
+    required AuthProfileState authState,
+    required AuthProfileNotifier notifier,
+    required DajovThemePreset activeTheme,
+  }) {
+    return Column(
+      key: const ValueKey<_DrawerSection>(_DrawerSection.profile),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _buildSubmenuBar(context, 'Perfil'),
+        _AccountOptionTile(
+          icon: Icons.photo_camera_rounded,
+          title: 'Cambiar foto de perfil',
+          subtitle: authState.isSignedInToCloud
+              ? 'Elige una foto de tu galería para tu perfil y salas'
+              : 'Inicia sesión con Google para personalizar tu foto',
+          onTap: authState.isSignedInToCloud
+              ? () => unawaited(_pickAndUpdateProfilePhoto())
+              : () => unawaited(notifier.signInWithGoogle()),
+        ),
+        const SizedBox(height: 10),
+        _AccountOptionTile(
+          icon: Icons.edit_rounded,
+          title: 'Cambiar nombre de usuario',
+          subtitle: authState.isSignedInToCloud
+              ? 'Visible en tu perfil y en salas compartidas'
+              : 'Inicia sesión con Google para editar tu nombre',
+          onTap: authState.isSignedInToCloud
+              ? () => unawaited(
+                    _openEditUsernameDialog(authState.profile.displayName),
+                  )
+              : () => unawaited(notifier.signInWithGoogle()),
+        ),
+        const SizedBox(height: 10),
+        _AccountOptionTile(
+          icon: Icons.palette_rounded,
+          title: 'Tema de color',
+          subtitle: 'Actual: ${activeTheme.label} • Toca para cambiar',
+          trailing: Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[activeTheme.bright, activeTheme.primary],
+              ),
+            ),
+          ),
+          onTap: () => unawaited(_openThemeColorPicker(activeTheme)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSettingsSubmenu(
+    BuildContext context, {
+    required DajovThemePreset activeTheme,
+    required int crossfadeSeconds,
+    required DajovAudioEqConfig eqConfig,
+    required bool highVolumeMode,
+    required AppUpdateState updateState,
+  }) {
+    final bool isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+    return Column(
+      key: const ValueKey<_DrawerSection>(_DrawerSection.settings),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _buildSubmenuBar(context, 'Configuraciones'),
+        _AccountOptionTile(
+          icon: Icons.palette_rounded,
+          title: 'Tema de color',
+          subtitle: 'Actual: ${activeTheme.label} • Toca para cambiar',
+          trailing: Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[activeTheme.bright, activeTheme.primary],
+              ),
+            ),
+          ),
+          onTap: () => unawaited(_openThemeColorPicker(activeTheme)),
+        ),
+        const SizedBox(height: 10),
+        _AccountOptionTile(
+          icon: Icons.system_update_rounded,
+          title: updateState.hasUpdate && updateState.latestRelease != null
+              ? 'Actualizar a ${updateState.latestRelease!.tagName}'
+              : 'Actualizar',
+          subtitle: updateState.hasUpdate
+              ? 'Nueva versión lista • Toca para descargar e instalar'
+              : 'Versión actual v$kDajovAppVersion • Buscar actualizaciones',
+          trailing: updateState.hasUpdate
+              ? Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: DajovColors.cyan,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'NUEVA',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: DajovColors.petrolDark,
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                )
+              : null,
+          onTap: () => unawaited(showAppUpdateDialog(context)),
+        ),
+        const SizedBox(height: 10),
+        _AccountOptionTile(
+          icon: Icons.equalizer_rounded,
+          title: 'Reproductor, sonido y ecualizador',
+          subtitle: eqConfig.enabled
+              ? '${eqConfig.preset.label} • ${highVolumeMode ? "Volumen Alto ON" : "Estándar"}'
+              : 'Ecualizador desactivado • Toca para ajustar',
+          onTap: () => unawaited(showEqualizerStudioSheet(context)),
+        ),
+        const SizedBox(height: 10),
+        _AccountOptionTile(
+          icon: Icons.group_rounded,
+          title: 'Sala de escuchar juntos',
+          subtitle: 'Crear o unirte a una sesión sincronizada en vivo',
+          onTap: () {
+            Navigator.of(context).pop();
+            ref
+                .read(navigationProvider.notifier)
+                .setDestination(AppDestination.rooms);
+          },
+        ),
+        const SizedBox(height: 10),
+        _AccountOptionTile(
+          icon: Icons.graphic_eq_rounded,
+          title: 'Crossfade suave',
+          subtitle: crossfadeSeconds == 0
+              ? 'Desactivado • Toca para activar (1–4 s)'
+              : 'Activo: $crossfadeSeconds s entre canciones • Toca para ajustar',
+          trailing: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 9,
+              vertical: 4,
+            ),
+            decoration: BoxDecoration(
+              color: crossfadeSeconds > 0
+                  ? DajovColors.cyan.withValues(alpha: 0.2)
+                  : DajovColors.textPrimary.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: crossfadeSeconds > 0
+                    ? DajovColors.cyan.withValues(alpha: 0.5)
+                    : DajovColors.hairlineBorder,
+              ),
+            ),
+            child: Text(
+              crossfadeSeconds == 0 ? 'Off' : '${crossfadeSeconds}s',
+              style: TextStyle(
+                color: crossfadeSeconds > 0
+                    ? DajovColors.cyanBright
+                    : DajovColors.textSecondary,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          onTap: () {
+            final int next = (crossfadeSeconds + 1) % 5;
+            unawaited(
+              ref.read(playerUiProvider.notifier).setCrossfadeSeconds(next),
+            );
+          },
+        ),
+        const SizedBox(height: 10),
+        _AccountOptionTile(
+          icon: Icons.notifications_active_rounded,
+          title: 'Reproductor en notificaciones',
+          subtitle: isAndroid
+              ? 'Permite controlar la música desde la barra superior'
+              : 'Disponible en Android para controlar desde notificaciones',
+          onTap: () {
+            if (isAndroid) {
+              unawaited(
+                AndroidBackgroundBridge.instance.openNotificationSettings(),
+              );
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  backgroundColor: DajovColors.petrolElevated,
+                  content: Text(
+                    'Los controles en notificaciones están disponibles en la app Android.',
+                    style: TextStyle(color: DajovColors.textPrimary),
+                  ),
+                ),
+              );
+            }
+          },
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final AuthProfileState authState = ref.watch(authProfileProvider);
@@ -439,428 +1014,151 @@ class _ProfileAuthSheetState extends ConsumerState<_ProfileAuthSheet> {
     final int crossfadeSeconds = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.crossfadeSeconds),
     );
+    final bool highVolumeMode = ref.watch(
+      playerUiProvider.select((PlayerUiState s) => s.highVolumeMode),
+    );
     final DajovAudioEqConfig eqConfig = ref.watch(
       playerUiProvider.select((PlayerUiState s) => s.eqConfig),
     );
     final ListeningStats wrappedStats = ref.watch(listeningStatsProvider);
     final AppUpdateState updateState = ref.watch(appUpdateProvider);
 
-    return ClipRRect(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: DajovColors.petrolDark,
-          border: Border(top: BorderSide(color: DajovColors.glassBorder)),
-        ),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Center(
-                  child: Container(
-                    width: 42,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: DajovColors.textPrimary.withValues(alpha: 0.28),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final double drawerWidth = (screenWidth * 0.86).clamp(290.0, 392.0);
+
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          width: drawerWidth,
+          height: double.infinity,
+          decoration: BoxDecoration(
+            color: DajovColors.petrolDark,
+            borderRadius: const BorderRadius.horizontal(
+              left: Radius.circular(28),
+            ),
+            border: Border(
+              left: BorderSide(color: DajovColors.glassBorder, width: 1.1),
+            ),
+            gradient: LinearGradient(
+              begin: Alignment.topRight,
+              end: Alignment.bottomLeft,
+              colors: <Color>[
+                DajovColors.cyan.withValues(alpha: 0.10),
+                DajovColors.petrolDark,
+                DajovColors.canvas,
+              ],
+              stops: const <double>[0.0, 0.28, 1.0],
+            ),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.6),
+                blurRadius: 32,
+                offset: const Offset(-10, 0),
+              ),
+            ],
+          ),
+          child: SafeArea(
+            left: false,
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _buildDrawerHeader(
+                    context,
+                    authState,
+                    albumsCount,
+                    favoritesCount,
+                    dedicationsCount,
                   ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: <Widget>[
-                    GestureDetector(
-                      onTap: authState.isSignedInToCloud
-                          ? () => unawaited(_pickAndUpdateProfilePhoto())
-                          : null,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: <Widget>[
-                          if (authState.isSignedInToCloud)
-                            UserProfileAvatar(
-                              initials: authState.profile.initials,
-                              photoUrl: authState.profile.photoUrl,
-                              size: 56,
-                            )
-                          else
-                            Container(
-                              width: 56,
-                              height: 56,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: DajovColors.petrolElevated,
-                                border: Border.all(
-                                  color: DajovColors.glassBorder,
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: const Icon(
-                                Icons.settings_rounded,
-                                color: DajovColors.textPrimary,
-                                size: 26,
-                              ),
-                            ),
-                          if (authState.isSignedInToCloud)
-                            Positioned(
-                              right: -2,
-                              bottom: -2,
-                              child: Container(
-                                width: 22,
-                                height: 22,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: DajovColors.cyan,
-                                  border: Border.all(
-                                    color: DajovColors.petrolDark,
-                                    width: 2,
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.camera_alt_rounded,
-                                  size: 12,
-                                  color: DajovColors.petrolDark,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            authState.profile.displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          Text(
-                            authState.profile.email,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(color: DajovColors.cyanBright),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: authState.isSignedInToCloud
-                            ? DajovColors.cyan.withValues(alpha: 0.16)
-                            : DajovColors.petrolElevated,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: authState.isSignedInToCloud
-                              ? DajovColors.cyan
-                              : DajovColors.glassBorder,
+                  if (authState.statusMessage != null) ...<Widget>[
+                    const SizedBox(height: 12),
+                    DajovGlassContainer(
+                      style: GlassStyle(
+                        blurSigma: 10,
+                        tintColor: DajovColors.cyan.withValues(alpha: 0.14),
+                        borderColor: DajovColors.cyan.withValues(alpha: 0.4),
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(12),
                         ),
                       ),
+                      padding: const EdgeInsets.all(10),
                       child: Text(
-                        authState.isSignedInToCloud
-                            ? 'Google Cloud'
-                            : 'Modo Local',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: DajovColors.cyanBright,
-                              fontWeight: FontWeight.w700,
+                        authState.statusMessage!,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: DajovColors.textPrimary,
                             ),
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: _ProfileStatPill(
-                        label: 'Álbumes',
-                        value: '$albumsCount',
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          ref
-                              .read(navigationProvider.notifier)
-                              .openLibrarySection(LibrarySection.albums);
-                        },
+                  if (authState.errorMessage != null) ...<Widget>[
+                    const SizedBox(height: 12),
+                    DajovGlassContainer(
+                      style: GlassStyle(
+                        blurSigma: 10,
+                        tintColor: DajovColors.error.withValues(alpha: 0.14),
+                        borderColor: DajovColors.error.withValues(alpha: 0.45),
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(12),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _ProfileStatPill(
-                        label: 'Favoritas',
-                        value: '$favoritesCount',
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          ref
-                              .read(navigationProvider.notifier)
-                              .openLibrarySection(LibrarySection.favorites);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _ProfileStatPill(
-                        label: 'Dedicatorias',
-                        value: '$dedicationsCount',
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          ref
-                              .read(navigationProvider.notifier)
-                              .openLibrarySection(LibrarySection.dedications);
-                        },
+                      padding: const EdgeInsets.all(10),
+                      child: Text(
+                        authState.errorMessage!,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: DajovColors.textPrimary,
+                            ),
                       ),
                     ),
                   ],
-                ),
-                if (authState.statusMessage != null) ...<Widget>[
-                  const SizedBox(height: 12),
-                  DajovGlassContainer(
-                    style: GlassStyle(
-                      blurSigma: 10,
-                      tintColor: DajovColors.cyan.withValues(alpha: 0.14),
-                      borderColor: DajovColors.cyan.withValues(alpha: 0.4),
-                      borderRadius: const BorderRadius.all(Radius.circular(12)),
-                    ),
-                    padding: const EdgeInsets.all(10),
-                    child: Text(
-                      authState.statusMessage!,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: DajovColors.textPrimary,
-                          ),
-                    ),
-                  ),
-                ],
-                if (authState.errorMessage != null) ...<Widget>[
-                  const SizedBox(height: 12),
-                  DajovGlassContainer(
-                    style: GlassStyle(
-                      blurSigma: 10,
-                      tintColor: DajovColors.error.withValues(alpha: 0.14),
-                      borderColor: DajovColors.error.withValues(alpha: 0.45),
-                      borderRadius: const BorderRadius.all(Radius.circular(12)),
-                    ),
-                    padding: const EdgeInsets.all(10),
-                    child: Text(
-                      authState.errorMessage!,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: DajovColors.textPrimary,
-                          ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                if (authState.isSignedInToCloud) ...<Widget>[
-                  _AccountOptionTile(
-                    icon: Icons.photo_camera_rounded,
-                    title: 'Cambiar foto de perfil',
-                    subtitle: 'Elige una foto de tu galería para tu perfil y salas',
-                    onTap: () => unawaited(_pickAndUpdateProfilePhoto()),
-                  ),
-                  const SizedBox(height: 8),
-                  _AccountOptionTile(
-                    icon: Icons.edit_rounded,
-                    title: 'Cambiar nombre de usuario',
-                    subtitle: 'Visible en tu perfil y en salas compartidas',
-                    onTap: () => unawaited(
-                      _openEditUsernameDialog(authState.profile.displayName),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                if (isDajovWrappedSeasonActive()) ...<Widget>[
-                  _AccountOptionTile(
-                    icon: Icons.auto_awesome_rounded,
-                    title: 'Tu Dajov Wrapped ${wrappedStats.year}',
-                    subtitle: wrappedStats.hasEnoughDataForWrapped
-                        ? '${wrappedStats.totalMinutes} min • ${wrappedStats.totalPlays} reproducciones • Toca para abrir'
-                        : 'Progreso: ${wrappedStats.uniqueTracksCount}/$kMinUniqueTracksForWrapped canciones • Toca para ver requisitos',
-                    onTap: () {
-                      final BuildContext rootContext =
-                          Navigator.of(context, rootNavigator: true).context;
-                      Navigator.of(context).pop();
-                      unawaited(showDajovWrappedSheet(rootContext));
+                  const SizedBox(height: 18),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder:
+                        (Widget child, Animation<double> anim) {
+                      return FadeTransition(
+                        opacity: anim,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0.06, 0.0),
+                            end: Offset.zero,
+                          ).animate(anim),
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: switch (_section) {
+                      _DrawerSection.root => _buildRootMenu(
+                          context,
+                          authState: authState,
+                          notifier: notifier,
+                          activeTheme: activeTheme,
+                          wrappedStats: wrappedStats,
+                          updateState: updateState,
+                        ),
+                      _DrawerSection.profile => _buildProfileSubmenu(
+                          context,
+                          authState: authState,
+                          notifier: notifier,
+                          activeTheme: activeTheme,
+                        ),
+                      _DrawerSection.settings => _buildSettingsSubmenu(
+                          context,
+                          activeTheme: activeTheme,
+                          crossfadeSeconds: crossfadeSeconds,
+                          eqConfig: eqConfig,
+                          highVolumeMode: highVolumeMode,
+                          updateState: updateState,
+                        ),
                     },
                   ),
-                  const SizedBox(height: 8),
                 ],
-                _AccountOptionTile(
-                  icon: Icons.palette_rounded,
-                  title: 'Tema de color',
-                  subtitle: 'Actual: ${activeTheme.label} • Toca para cambiar',
-                  trailing: Container(
-                    width: 22,
-                    height: 22,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[activeTheme.bright, activeTheme.primary],
-                      ),
-                    ),
-                  ),
-                  onTap: () => unawaited(_openThemeColorPicker(activeTheme)),
-                ),
-                if (!kIsWeb) ...<Widget>[
-                  const SizedBox(height: 8),
-                  _AccountOptionTile(
-                    icon: Icons.equalizer_rounded,
-                    title: 'Sonido & Ecualizador Studio',
-                    subtitle: eqConfig.enabled
-                        ? 'Activo: ${eqConfig.preset.label} (5 bandas + MBC) • Toca para ajustar'
-                        : 'Desactivado • Toca para configurar ecualizador',
-                    onTap: () => unawaited(showEqualizerStudioSheet(context)),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                _AccountOptionTile(
-                  icon: Icons.graphic_eq_rounded,
-                  title: 'Crossfade suave',
-                  subtitle: crossfadeSeconds == 0
-                      ? 'Desactivado • Toca para activar (1–4 s)'
-                      : 'Activo: $crossfadeSeconds s entre canciones • Toca para ajustar',
-                  trailing: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: crossfadeSeconds > 0
-                          ? DajovColors.cyan.withValues(alpha: 0.2)
-                          : DajovColors.textPrimary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: crossfadeSeconds > 0
-                            ? DajovColors.cyan.withValues(alpha: 0.5)
-                            : DajovColors.hairlineBorder,
-                      ),
-                    ),
-                    child: Text(
-                      crossfadeSeconds == 0 ? 'Off' : '${crossfadeSeconds}s',
-                      style: TextStyle(
-                        color: crossfadeSeconds > 0
-                            ? DajovColors.cyanBright
-                            : DajovColors.textSecondary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  onTap: () {
-                    final int next = (crossfadeSeconds + 1) % 5;
-                    unawaited(
-                      ref
-                          .read(playerUiProvider.notifier)
-                          .setCrossfadeSeconds(next),
-                    );
-                  },
-                ),
-                const SizedBox(height: 8),
-                _AccountOptionTile(
-                  icon: Icons.group_rounded,
-                  title: 'Salas «Escuchar Juntos»',
-                  subtitle: 'Crear o unirte a una sesión sincronizada en vivo',
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    ref
-                        .read(navigationProvider.notifier)
-                        .setDestination(AppDestination.rooms);
-                  },
-                ),
-                const SizedBox(height: 8),
-                _AccountOptionTile(
-                  icon: Icons.system_update_rounded,
-                  title: updateState.hasUpdate && updateState.latestRelease != null
-                      ? 'Actualizar a ${updateState.latestRelease!.tagName}'
-                      : 'Buscar actualizaciones',
-                  subtitle: updateState.hasUpdate
-                      ? 'Nueva versión lista • Toca para descargar e instalar'
-                      : 'Versión actual v$kDajovAppVersion • Comprobar nuevas versiones',
-                  trailing: updateState.hasUpdate
-                      ? Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: DajovColors.cyan,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            'NUEVA',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: DajovColors.textPrimary,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                          ),
-                        )
-                      : null,
-                  onTap: () => unawaited(showAppUpdateDialog(context)),
-                ),
-                const SizedBox(height: 8),
-                if (!kIsWeb &&
-                    defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
-                  _AccountOptionTile(
-                    icon: Icons.notifications_active_rounded,
-                    title: 'Reproductor en notificaciones',
-                    subtitle:
-                        'Permite controlar la música desde la barra superior',
-                    onTap: () => unawaited(
-                      AndroidBackgroundBridge.instance
-                          .openNotificationSettings(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                const SizedBox(height: 12),
-                if (authState.isSignedInToCloud)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: DajovColors.error.withValues(alpha: 0.16),
-                      foregroundColor: DajovColors.error,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        side: BorderSide(
-                          color: DajovColors.error.withValues(alpha: 0.5),
-                        ),
-                      ),
-                    ),
-                    onPressed: () => unawaited(_handleSignOut()),
-                    icon: const Icon(Icons.logout_rounded, size: 20),
-                    label: const Text('Cerrar sesión'),
-                  )
-                else
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: DajovColors.cyan,
-                      foregroundColor: DajovColors.textPrimary,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    onPressed: authState.isAuthenticating
-                        ? null
-                        : () => unawaited(notifier.signInWithGoogle()),
-                    icon: const Icon(Icons.login_rounded, size: 20),
-                    label: const Text('Continuar con Google'),
-                  ),
-              ],
+              ),
             ),
           ),
         ),
