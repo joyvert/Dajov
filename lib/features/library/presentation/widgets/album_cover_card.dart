@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dajov/core/constants/app_durations.dart';
+import 'package:dajov/core/storage/persistent_cover_cache.dart';
 import 'package:dajov/core/theme/dajov_colors.dart';
 import 'package:dajov/features/library/domain/entities/dajov_album.dart';
 import 'package:material_ui/material_ui.dart';
@@ -97,6 +98,10 @@ class AlbumArtThumbnail extends StatelessWidget {
         : null;
     final int cachePx =
         (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 1024);
+    final ImageProvider<Object>? offlineCoverProvider =
+        (!album.hasCustomCoverImage && coverUrl != null && coverUrl.isNotEmpty)
+            ? PersistentCoverCache.getCachedFileProvider(coverUrl)
+            : null;
 
     final Widget image = customBytes != null
         ? Image.memory(
@@ -108,16 +113,29 @@ class AlbumArtThumbnail extends StatelessWidget {
             cacheWidth: cachePx,
             errorBuilder: (_, __, ___) => fallback,
           )
-        : (coverUrl == null || album.hasCustomCoverImage)
-            ? fallback
-            : CachedNetworkImage(
-                imageUrl: coverUrl,
+        : offlineCoverProvider != null
+            ? Image(
+                image: ResizeImage(
+                  offlineCoverProvider,
+                  width: cachePx,
+                  height: cachePx,
+                ),
                 width: size,
                 height: size,
-                memCacheWidth: cachePx,
-                memCacheHeight: cachePx,
                 fit: BoxFit.cover,
-                placeholder: (_, __) => fallback,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => fallback,
+              )
+            : (coverUrl == null || album.hasCustomCoverImage)
+                ? fallback
+                : CachedNetworkImage(
+                    imageUrl: coverUrl,
+                    width: size,
+                    height: size,
+                    memCacheWidth: cachePx,
+                    memCacheHeight: cachePx,
+                    fit: BoxFit.cover,
+                    placeholder: (_, __) => fallback,
                 errorWidget: (_, __, ___) => fallback,
               );
 

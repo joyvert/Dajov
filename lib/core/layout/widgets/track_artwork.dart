@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dajov/core/storage/persistent_cover_cache.dart';
 import 'package:dajov/core/theme/dajov_colors.dart';
 import 'package:dajov/features/player/domain/entities/dajov_track.dart';
 import 'package:material_ui/material_ui.dart';
@@ -38,18 +39,35 @@ class TrackArtwork extends StatelessWidget {
     final int cachePx = (size * MediaQuery.devicePixelRatioOf(context))
         .round()
         .clamp(64, 720);
+    final ImageProvider<Object>? offlineCoverProvider =
+        (url != null && url.isNotEmpty)
+            ? PersistentCoverCache.getCachedFileProvider(url)
+            : null;
     final Widget imageContent = url == null || url.isEmpty
         ? fallbackArtwork
-        : CachedNetworkImage(
-            imageUrl: url,
-            width: size,
-            height: size,
-            memCacheWidth: cachePx,
-            memCacheHeight: cachePx,
-            fit: BoxFit.cover,
-            placeholder: (_, __) => fallbackArtwork,
-            errorWidget: (_, __, ___) => fallbackArtwork,
-          );
+        : offlineCoverProvider != null
+            ? Image(
+                image: ResizeImage(
+                  offlineCoverProvider,
+                  width: cachePx,
+                  height: cachePx,
+                ),
+                width: size,
+                height: size,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => fallbackArtwork,
+              )
+            : CachedNetworkImage(
+                imageUrl: url,
+                width: size,
+                height: size,
+                memCacheWidth: cachePx,
+                memCacheHeight: cachePx,
+                fit: BoxFit.cover,
+                placeholder: (_, __) => fallbackArtwork,
+                errorWidget: (_, __, ___) => fallbackArtwork,
+              );
 
     Widget frame = Container(
       width: size,
