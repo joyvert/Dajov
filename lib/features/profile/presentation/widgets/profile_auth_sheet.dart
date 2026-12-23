@@ -694,7 +694,7 @@ class _RightProfileDrawerState extends ConsumerState<_RightProfileDrawer> {
         _AccountOptionTile(
           icon: Icons.settings_outlined,
           title: 'Configuraciones',
-          subtitle: 'Tema, actualizar, sonido, salas, crossfade y notificaciones',
+          subtitle: 'Actualizar, sonido, salas, crossfade y notificaciones',
           trailing: updateState.hasUpdate
               ? Row(
                   mainAxisSize: MainAxisSize.min,
@@ -843,7 +843,6 @@ class _RightProfileDrawerState extends ConsumerState<_RightProfileDrawer> {
 
   Widget _buildSettingsSubmenu(
     BuildContext context, {
-    required DajovThemePreset activeTheme,
     required int crossfadeSeconds,
     required DajovAudioEqConfig eqConfig,
     required bool highVolumeMode,
@@ -857,25 +856,6 @@ class _RightProfileDrawerState extends ConsumerState<_RightProfileDrawer> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _buildSubmenuBar(context, 'Configuraciones'),
-        _AccountOptionTile(
-          icon: Icons.palette_rounded,
-          title: 'Tema de color',
-          subtitle: 'Actual: ${activeTheme.label} • Toca para cambiar',
-          trailing: Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: <Color>[activeTheme.bright, activeTheme.primary],
-              ),
-            ),
-          ),
-          onTap: () => unawaited(_openThemeColorPicker(activeTheme)),
-        ),
-        const SizedBox(height: 10),
         _AccountOptionTile(
           icon: Icons.system_update_rounded,
           title: updateState.hasUpdate && updateState.latestRelease != null
@@ -1149,7 +1129,6 @@ class _RightProfileDrawerState extends ConsumerState<_RightProfileDrawer> {
                         ),
                       _DrawerSection.settings => _buildSettingsSubmenu(
                           context,
-                          activeTheme: activeTheme,
                           crossfadeSeconds: crossfadeSeconds,
                           eqConfig: eqConfig,
                           highVolumeMode: highVolumeMode,
