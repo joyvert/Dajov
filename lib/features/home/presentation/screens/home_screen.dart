@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dajov/core/constants/app_breakpoints.dart';
+import 'package:dajov/core/layout/widgets/dajov_brand_logo.dart';
 import 'package:dajov/core/layout/widgets/track_artwork.dart';
 import 'package:dajov/core/theme/dajov_colors.dart';
 import 'package:dajov/core/theme/dajov_glass.dart';
@@ -198,6 +199,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             children: <Widget>[
                               const AccountAvatarButton(size: 38),
                               const SizedBox(width: 10),
+                              const DajovBrandLogo(
+                                size: 30,
+                                showWordmark: false,
+                              ),
+                              const SizedBox(width: 8),
                               Flexible(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
