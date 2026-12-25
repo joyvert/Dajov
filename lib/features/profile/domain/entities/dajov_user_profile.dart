@@ -28,6 +28,12 @@ class DajovUserProfile {
 
   bool get hasPhoto => photoUrl != null && photoUrl!.trim().isNotEmpty;
 
+  bool get isSignedInAccount =>
+      isCloudConnected &&
+      !isAnonymous &&
+      uid.trim().isNotEmpty &&
+      uid.trim() != 'local-guest';
+
   String get initials {
     final String source =
         displayName.trim().isNotEmpty ? displayName.trim() : email.trim();

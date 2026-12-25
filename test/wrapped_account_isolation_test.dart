@@ -41,6 +41,14 @@ class _TestAuthProfileNotifier extends AuthProfileNotifier {
     );
     state = _current;
   }
+
+  void switchToGuest() {
+    _current = const AuthProfileState(
+      profile: DajovUserProfile.localDefault,
+      isFirebaseConfigured: false,
+    );
+    state = _current;
+  }
 }
 
 void main() {
@@ -286,6 +294,45 @@ void main() {
             .length,
         1,
       );
+    });
+
+    test('guest accounts have isSignedInAccount == false and never accumulate Wrapped stats',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final _TestAuthProfileNotifier fakeAuth = _TestAuthProfileNotifier();
+      final ProviderContainer container = ProviderContainer(
+        overrides: [
+          authProfileProvider.overrideWith(() => fakeAuth),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Initialize notifier first, then switch to guest
+      container.read(authProfileProvider);
+      fakeAuth.switchToGuest();
+
+      final ProviderSubscription<ListeningStats> sub = container.listen(
+        listeningStatsProvider,
+        (_, __) {},
+      );
+      addTearDown(sub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(
+        container.read(authProfileProvider).profile.isSignedInAccount,
+        isFalse,
+      );
+
+      final ListeningStatsNotifier stats =
+          container.read(listeningStatsProvider.notifier);
+      for (int i = 0; i < 5; i++) {
+        stats.markTrackCompleted(DajovFeaturedCatalog.showcase[i]);
+      }
+
+      final ListeningStats guestResult = container.read(listeningStatsProvider);
+      expect(guestResult.totalPlays, 0);
+      expect(guestResult.uniqueTracksCount, 0);
+      expect(guestResult.hasEnoughDataForWrapped, isFalse);
     });
   });
 }

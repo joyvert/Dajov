@@ -18,11 +18,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-Future<void> showDajovWrappedSheet(BuildContext context) {
-  final ListeningStats stats = ProviderScope.containerOf(
+Future<void> showDajovWrappedSheet(BuildContext context) async {
+  final ProviderContainer container = ProviderScope.containerOf(
     context,
     listen: false,
-  ).read(listeningStatsProvider);
+  );
+  final bool isSignedIn =
+      container.read(authProfileProvider).profile.isSignedInAccount;
+  if (!isSignedIn) {
+    return;
+  }
+  final ListeningStats stats = container.read(listeningStatsProvider);
 
   if (!stats.hasEnoughDataForWrapped) {
     return showDialog<void>(

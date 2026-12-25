@@ -26,6 +26,7 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
 
   String _activeUid = 'local-guest';
   bool _canSyncCloud = false;
+  bool _isSignedInAccount = false;
   int _hydrateGeneration = 0;
 
   String? _sessionTrackId;
@@ -41,13 +42,15 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
 
   @override
   ListeningStats build() {
-    final ({String uid, String email, bool canSyncCloud}) account = ref.watch(
+    final ({String uid, String email, bool isSignedIn, bool canSyncCloud})
+        account = ref.watch(
       authProfileProvider.select(
         (AuthProfileState s) => (
           uid: s.profile.uid.trim().isEmpty
               ? 'local-guest'
               : s.profile.uid.trim(),
           email: s.profile.email.trim().toLowerCase(),
+          isSignedIn: s.profile.isSignedInAccount,
           canSyncCloud: s.isSignedInToCloud && !s.profile.isAnonymous,
         ),
       ),
@@ -55,8 +58,13 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
 
     _year = DateTime.now().year;
     _activeUid = account.uid;
+    _isSignedInAccount = account.isSignedIn;
     _canSyncCloud = account.canSyncCloud;
     _resetInMemoryCounters();
+
+    if (!account.isSignedIn) {
+      return ListeningStats.empty(_year);
+    }
 
     final int generation = ++_hydrateGeneration;
     unawaited(
@@ -255,7 +263,9 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
     required DajovTrack track,
     required Duration delta,
   }) {
-    if (track.id.isEmpty || delta <= Duration.zero) return;
+    if (!_isSignedInAccount || track.id.isEmpty || delta <= Duration.zero) {
+      return;
+    }
     final double sec = delta.inMilliseconds / 1000.0;
     if (sec <= 0 || sec > 6.0) return;
 
@@ -293,7 +303,7 @@ class ListeningStatsNotifier extends Notifier<ListeningStats> {
   }
 
   void markTrackCompleted(DajovTrack track) {
-    if (track.id.isEmpty) return;
+    if (!_isSignedInAccount || track.id.isEmpty) return;
     final String canonicalKey = ListeningStats.canonicalTrackKey(
       trackId: track.id,
       title: track.title,

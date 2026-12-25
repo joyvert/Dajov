@@ -727,7 +727,8 @@ class _RightProfileDrawerState extends ConsumerState<_RightProfileDrawer> {
               : null,
           onTap: () => _goToSection(_DrawerSection.settings),
         ),
-        if (isDajovWrappedSeasonActive()) ...<Widget>[
+        if (authState.profile.isSignedInAccount &&
+            isDajovWrappedSeasonActive()) ...<Widget>[
           const SizedBox(height: 10),
           _AccountOptionTile(
             icon: Icons.auto_awesome_rounded,

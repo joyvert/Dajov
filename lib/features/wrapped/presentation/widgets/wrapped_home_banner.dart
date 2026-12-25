@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dajov/core/theme/dajov_colors.dart';
+import 'package:dajov/features/profile/presentation/providers/auth_profile_provider.dart';
 import 'package:dajov/features/wrapped/domain/entities/listening_stats.dart';
 import 'package:dajov/features/wrapped/presentation/providers/listening_stats_provider.dart';
 import 'package:dajov/features/wrapped/presentation/widgets/wrapped_stories_sheet.dart';
@@ -23,7 +24,12 @@ class _WrappedHomeBannerState extends ConsumerState<WrappedHomeBanner> {
 
   @override
   Widget build(BuildContext context) {
-    if (_dismissedForSession || !isDajovWrappedSeasonActive()) {
+    final bool isSignedIn = ref.watch(
+      authProfileProvider.select(
+        (AuthProfileState s) => s.profile.isSignedInAccount,
+      ),
+    );
+    if (!isSignedIn || _dismissedForSession || !isDajovWrappedSeasonActive()) {
       return const SizedBox.shrink();
     }
 
