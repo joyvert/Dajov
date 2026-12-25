@@ -31,7 +31,7 @@ class YtMusicInnerTubeDatasource {
       <_InnerTubeNativeClientSpec>[
     // VISIONOS 1.02 con visitorData entrega Opus ~140-165 kbps a 48 kHz nativos
     // (+31 dB de aire/agudos sobre 15.8 kHz sin pérdida de remuestreo Bluetooth)
-    // además de AAC y Video HD sin descifrado JS ni corte 403.
+    // además de escalera completa H.264 (avc1 720p/480p/360p) sin corte 403.
     _InnerTubeNativeClientSpec(
       clientIdHeader: '101',
       clientVersion: '1.02',
@@ -51,8 +51,47 @@ class YtMusicInnerTubeDatasource {
         'gl': 'US',
       },
     ),
-    // IOS_PRODUCER sirve como respaldo inmediato MP4/AAC (mp4a.40.2) + H.264 (avc1)
-    // sin requisito de visitorData ni GVS PO Token.
+    // ANDROID 20.10.38 con visitorData sirve como segundo cliente oficial verificado
+    // (Opus 48 kHz + H.264 avc1 + MP4 muxed itag=18) cuando se requiere cliente alterno.
+    _InnerTubeNativeClientSpec(
+      clientIdHeader: '3',
+      clientVersion: '20.10.38',
+      userAgent:
+          'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
+      requiresVisitorData: true,
+      clientContext: <String, Object?>{
+        'clientName': 'ANDROID',
+        'clientVersion': '20.10.38',
+        'androidSdkVersion': 34,
+        'userAgent':
+            'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
+        'osName': 'Android',
+        'osVersion': '14',
+        'hl': 'es',
+        'gl': 'US',
+      },
+    ),
+    // IOS 20.10.4 con visitorData entrega flujos MP4/AAC + H.264 universales.
+    _InnerTubeNativeClientSpec(
+      clientIdHeader: '5',
+      clientVersion: '20.10.4',
+      userAgent:
+          'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+      requiresVisitorData: true,
+      clientContext: <String, Object?>{
+        'clientName': 'IOS',
+        'clientVersion': '20.10.4',
+        'deviceMake': 'Apple',
+        'deviceModel': 'iPhone16,2',
+        'userAgent':
+            'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+        'osName': 'iPhone',
+        'osVersion': '18.3.2.22D82',
+        'hl': 'es',
+        'gl': 'US',
+      },
+    ),
+    // IOS_PRODUCER sirve como respaldo adicional sin requisito de visitorData.
     _InnerTubeNativeClientSpec(
       clientIdHeader: '92',
       clientVersion: '0.147.945',
@@ -437,12 +476,19 @@ class YtMusicInnerTubeDatasource {
     bool preferAlternateClient = false,
   }) async {
     Object? lastError;
+    bool refreshedVisitorOnce = false;
 
     final List<_InnerTubeNativeClientSpec> orderedSpecs = preferAlternateClient
-        ? _streamClients.reversed.toList(growable: false)
+        ? <_InnerTubeNativeClientSpec>[
+            _streamClients[1], // ANDROID
+            _streamClients[2], // IOS
+            _streamClients[0], // VISIONOS
+            _streamClients[3], // IOS_PRODUCER
+          ]
         : _streamClients;
 
-    for (final _InnerTubeNativeClientSpec spec in orderedSpecs) {
+    for (int specIdx = 0; specIdx < orderedSpecs.length; specIdx++) {
+      final _InnerTubeNativeClientSpec spec = orderedSpecs[specIdx];
       try {
         String? visitorData;
         if (spec.requiresVisitorData) {
@@ -486,9 +532,13 @@ class YtMusicInnerTubeDatasource {
         if (playability is Map<String, dynamic>) {
           final String? status = playability['status'] as String?;
           if (status != 'OK') {
-            if (spec.requiresVisitorData) {
+            if (spec.requiresVisitorData && !refreshedVisitorOnce) {
+              refreshedVisitorOnce = true;
               _cachedVisitorData = null;
               _visitorDataExpiresAt = null;
+              await _ensureVisitorData(forceRefresh: true);
+              specIdx--; // Reintentar este mismo cliente con visitorData fresco.
+              continue;
             }
             lastError = playability['reason'] ?? status;
             continue;
@@ -559,36 +609,48 @@ class YtMusicInnerTubeDatasource {
               return mime.startsWith('video/') &&
                   url != null &&
                   url.isNotEmpty &&
-                  height > 0 &&
+                  height >= 240 &&
                   height <= 1080;
             })
             .toList()
           ..sort((Map<String, dynamic> a, Map<String, dynamic> b) {
-            // Priorizar H.264 (avc1) en MP4 para decodificación por hardware universal en Windows y Android.
-            final int aAvc =
-                ((a['mimeType'] as String?) ?? '').contains('avc1') ? 1 : 0;
-            final int bAvc =
-                ((b['mimeType'] as String?) ?? '').contains('avc1') ? 1 : 0;
+            final String aMime = ((a['mimeType'] as String?) ?? '').toLowerCase();
+            final String bMime = ((b['mimeType'] as String?) ?? '').toLowerCase();
+
+            // 1) Evitar AV1 (av01) salvo que no exista ningún otro códec, porque
+            // muchos decodificadores MediaCodec en celulares fallan o congelan AV1.
+            final int aNotAv1 = aMime.contains('av01') ? 0 : 1;
+            final int bNotAv1 = bMime.contains('av01') ? 0 : 1;
+            if (aNotAv1 != bNotAv1) return bNotAv1.compareTo(aNotAv1);
+
+            // 2) Priorizar H.264 (avc1) en MP4 para decodificación por hardware 100% universal.
+            final int aAvc = aMime.contains('avc1') ? 1 : 0;
+            final int bAvc = bMime.contains('avc1') ? 1 : 0;
             if (aAvc != bAvc) return bAvc.compareTo(aAvc);
 
-            // Priorizar 720p HD (<=720p) para inicio inmediato y menor riesgo de stalls en Video.
+            // 3) Priorizar 720p HD (360..720p) para inicio instantáneo y cero stalls en segundo plano.
             final int aH = _asInt(a['height']);
             final int bH = _asInt(b['height']);
-            final int aPrefer720 = (aH > 0 && aH <= 720) ? 1 : 0;
-            final int bPrefer720 = (bH > 0 && bH <= 720) ? 1 : 0;
-            if (aPrefer720 != bPrefer720) return bPrefer720.compareTo(aPrefer720);
+            final int aSweetSpot = (aH >= 360 && aH <= 720) ? 1 : 0;
+            final int bSweetSpot = (bH >= 360 && bH <= 720) ? 1 : 0;
+            if (aSweetSpot != bSweetSpot) {
+              return bSweetSpot.compareTo(aSweetSpot);
+            }
+
+            // 4) Preferir <=30 fps sobre 60 fps (720p60 consume 2.5x más ancho de banda en móvil).
+            final int aFps = _asInt(a['fps']);
+            final int bFps = _asInt(b['fps']);
+            final int aStdFps = (aFps == 0 || aFps <= 31) ? 1 : 0;
+            final int bStdFps = (bFps == 0 || bFps <= 31) ? 1 : 0;
+            if (aH == bH && aStdFps != bStdFps) {
+              return bStdFps.compareTo(aStdFps);
+            }
 
             final int hDiff = bH.compareTo(aH);
             if (hDiff != 0) return hDiff;
 
-            final int aMp4 =
-                ((a['mimeType'] as String?) ?? '').startsWith('video/mp4')
-                    ? 1
-                    : 0;
-            final int bMp4 =
-                ((b['mimeType'] as String?) ?? '').startsWith('video/mp4')
-                    ? 1
-                    : 0;
+            final int aMp4 = aMime.startsWith('video/mp4') ? 1 : 0;
+            final int bMp4 = bMime.startsWith('video/mp4') ? 1 : 0;
             if (aMp4 != bMp4) return bMp4.compareTo(aMp4);
 
             return _asInt(b['bitrate']).compareTo(_asInt(a['bitrate']));
@@ -596,15 +658,59 @@ class YtMusicInnerTubeDatasource {
 
         String? videoUrl;
         String? videoQualityLabel;
+        final List<ResolvedVideoCandidate> videoFallbacks =
+            <ResolvedVideoCandidate>[];
 
         if (videoCandidates.isNotEmpty) {
           final Map<String, dynamic> bestVideo = videoCandidates.first;
           videoUrl = bestVideo['url'] as String?;
           final String? q = bestVideo['qualityLabel'] as String?;
-          final int h = _asInt(bestVideo['height']);
-          videoQualityLabel =
-              (q != null && q.isNotEmpty) ? q : (h > 0 ? '${h}p' : 'HD');
+          final int primaryH = _asInt(bestVideo['height']);
+          videoQualityLabel = (q != null && q.isNotEmpty)
+              ? q
+              : (primaryH > 0 ? '${primaryH}p' : 'HD');
           isVideoMuxed = false;
+
+          // Construir escalera de respaldo (ej. 480p avc1 -> 360p avc1 -> muxed MP4)
+          // para que si 720p falla o tarda en el celular, el motor baje en milisegundos
+          // a 480p/360p H.264 sin quedarse cargando jamás.
+          final Set<int> addedHeights = <int>{primaryH};
+          for (final Map<String, dynamic> alt in videoCandidates.skip(1)) {
+            final String? altUrl = alt['url'] as String?;
+            if (altUrl == null || altUrl.isEmpty || altUrl == videoUrl) {
+              continue;
+            }
+            final String altMime =
+                ((alt['mimeType'] as String?) ?? '').toLowerCase();
+            if (altMime.contains('av01')) continue;
+            final int altH = _asInt(alt['height']);
+            if (altH > 720 || !addedHeights.add(altH)) continue;
+            final String? altQ = alt['qualityLabel'] as String?;
+            videoFallbacks.add(
+              ResolvedVideoCandidate(
+                url: altUrl,
+                isMuxed: false,
+                qualityLabel: (altQ != null && altQ.isNotEmpty)
+                    ? altQ
+                    : (altH > 0 ? '${altH}p' : 'SD'),
+              ),
+            );
+            if (videoFallbacks.length >= 2) break;
+          }
+
+          for (final Map<String, dynamic> item in muxed) {
+            final String? muxUrl = item['url'] as String?;
+            if (muxUrl != null && muxUrl.isNotEmpty) {
+              videoFallbacks.add(
+                ResolvedVideoCandidate(
+                  url: muxUrl,
+                  isMuxed: true,
+                  qualityLabel: (item['qualityLabel'] as String?) ?? '360p',
+                ),
+              );
+              break;
+            }
+          }
         } else if (muxed.isNotEmpty) {
           for (final Map<String, dynamic> item in muxed) {
             final String? url = item['url'] as String?;
@@ -626,6 +732,9 @@ class YtMusicInnerTubeDatasource {
           audioUrl: audioUrl,
           videoUrl: videoUrl,
           isVideoMuxed: isVideoMuxed,
+          videoFallbacks: List<ResolvedVideoCandidate>.unmodifiable(
+            videoFallbacks,
+          ),
           audioBitrateKbps: audioBitrateKbps,
           videoQualityLabel: videoQualityLabel,
           httpHeaders: <String, String>{

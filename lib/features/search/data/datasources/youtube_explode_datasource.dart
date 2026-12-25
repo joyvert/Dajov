@@ -58,19 +58,45 @@ class YoutubeExplodeDatasource {
 
     final int audioKbps = (chosenAudio.bitrate.bitsPerSecond / 1000).round();
 
-    // Seleccionar stream de video HD (prioridad <= 1080p en MP4/WebM)
-    final VideoOnlyStreamInfo? bestHdVideo = _pickBestHdVideoStream(
+    final List<VideoOnlyStreamInfo> orderedVideos = _rankCompatibleVideoStreams(
       manifest.videoOnly.toList(growable: false),
     );
 
     String? videoUrl;
     String? videoQualityLabel;
     bool isVideoMuxed = false;
+    final List<ResolvedVideoCandidate> videoFallbacks =
+        <ResolvedVideoCandidate>[];
 
-    if (bestHdVideo != null) {
+    if (orderedVideos.isNotEmpty) {
+      final VideoOnlyStreamInfo bestHdVideo = orderedVideos.first;
       videoUrl = bestHdVideo.url.toString();
       videoQualityLabel = bestHdVideo.qualityLabel;
       isVideoMuxed = false;
+
+      final Set<int> seenHeights = <int>{bestHdVideo.videoResolution.height};
+      for (final VideoOnlyStreamInfo alt in orderedVideos.skip(1)) {
+        if (alt.videoResolution.height > 720) continue;
+        if (!seenHeights.add(alt.videoResolution.height)) continue;
+        videoFallbacks.add(
+          ResolvedVideoCandidate(
+            url: alt.url.toString(),
+            isMuxed: false,
+            qualityLabel: alt.qualityLabel,
+          ),
+        );
+        if (videoFallbacks.length >= 2) break;
+      }
+      if (muxedStreams.isNotEmpty) {
+        final MuxedStreamInfo fallbackMuxed = muxedStreams.withHighestBitrate();
+        videoFallbacks.add(
+          ResolvedVideoCandidate(
+            url: fallbackMuxed.url.toString(),
+            isMuxed: true,
+            qualityLabel: fallbackMuxed.qualityLabel,
+          ),
+        );
+      }
     } else if (muxedStreams.isNotEmpty) {
       final MuxedStreamInfo fallbackMuxed = muxedStreams.withHighestBitrate();
       videoUrl = fallbackMuxed.url.toString();
@@ -83,32 +109,49 @@ class YoutubeExplodeDatasource {
       audioUrl: chosenAudio.url.toString(),
       videoUrl: videoUrl,
       isVideoMuxed: isVideoMuxed,
+      videoFallbacks: List<ResolvedVideoCandidate>.unmodifiable(videoFallbacks),
       audioBitrateKbps: audioKbps,
       videoQualityLabel: videoQualityLabel,
       expiresAt: DateTime.now().add(const Duration(minutes: 45)),
     );
   }
 
-  VideoOnlyStreamInfo? _pickBestHdVideoStream(
+  List<VideoOnlyStreamInfo> _rankCompatibleVideoStreams(
     List<VideoOnlyStreamInfo> streams,
   ) {
-    if (streams.isEmpty) return null;
+    if (streams.isEmpty) return const <VideoOnlyStreamInfo>[];
 
     final List<VideoOnlyStreamInfo> hdCandidates = streams
         .where(
-          (VideoOnlyStreamInfo s) => s.videoResolution.height <= 1080,
+          (VideoOnlyStreamInfo s) =>
+              s.videoResolution.height >= 240 &&
+              s.videoResolution.height <= 1080,
         )
         .toList();
 
     final List<VideoOnlyStreamInfo> pool =
-        hdCandidates.isNotEmpty ? hdCandidates : streams;
+        hdCandidates.isNotEmpty ? hdCandidates : List<VideoOnlyStreamInfo>.from(streams);
 
     pool.sort((VideoOnlyStreamInfo a, VideoOnlyStreamInfo b) {
-      final int heightDiff =
-          b.videoResolution.height.compareTo(a.videoResolution.height);
+      final String aCodec = a.videoCodec.toLowerCase();
+      final String bCodec = b.videoCodec.toLowerCase();
+      final int aNotAv1 = aCodec.contains('av01') ? 0 : 1;
+      final int bNotAv1 = bCodec.contains('av01') ? 0 : 1;
+      if (aNotAv1 != bNotAv1) return bNotAv1.compareTo(aNotAv1);
+
+      final int aAvc = aCodec.contains('avc1') ? 1 : 0;
+      final int bAvc = bCodec.contains('avc1') ? 1 : 0;
+      if (aAvc != bAvc) return bAvc.compareTo(aAvc);
+
+      final int aH = a.videoResolution.height;
+      final int bH = b.videoResolution.height;
+      final int aSweet = (aH >= 360 && aH <= 720) ? 1 : 0;
+      final int bSweet = (bH >= 360 && bH <= 720) ? 1 : 0;
+      if (aSweet != bSweet) return bSweet.compareTo(aSweet);
+
+      final int heightDiff = bH.compareTo(aH);
       if (heightDiff != 0) return heightDiff;
 
-      // Preferir MP4 para mejor decodificación por hardware en Windows/Android/iOS.
       final int aMp4 = a.container == StreamContainer.mp4 ? 1 : 0;
       final int bMp4 = b.container == StreamContainer.mp4 ? 1 : 0;
       if (aMp4 != bMp4) return bMp4.compareTo(aMp4);
@@ -116,7 +159,7 @@ class YoutubeExplodeDatasource {
       return b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond);
     });
 
-    return pool.first;
+    return pool;
   }
 
   String _decorateQuery(String rawQuery, SearchFilterType filter) {

@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dajov/features/player/data/engine/dajov_media_engine.dart';
 import 'package:dajov/features/player/data/engine/local_stream_proxy.dart';
+import 'package:dajov/features/search/domain/entities/search_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -179,6 +181,63 @@ void main() {
       expect(results[1], equals(audioPayload));
       expect(results[2], equals(Uint8List.sublistView(videoPayload, 524288)));
       expect(results[3], equals(Uint8List.sublistView(audioPayload, 262144)));
+    });
+
+    test('deduplicates repeated URL registrations and preserves ordered video fallbacks',
+        () async {
+      upstream = await HttpServer.bind(InternetAddress.loopbackIPv6, 0);
+      final String target = 'http://[::1]:${upstream.port}/track_720p.mp4';
+      final String first = await LocalStreamProxy.instance.registerUrl(target);
+      final String second = await LocalStreamProxy.instance.registerUrl(target);
+      expect(second, equals(first));
+
+      final ResolvedMediaStreams streams = ResolvedMediaStreams(
+        videoId: 'abc123xyz00',
+        audioUrl: 'https://cdn.example/audio.webm',
+        videoUrl: 'https://cdn.example/v720.mp4',
+        videoQualityLabel: '720p',
+        videoFallbacks: const <ResolvedVideoCandidate>[
+          ResolvedVideoCandidate(
+            url: 'https://cdn.example/v720.mp4',
+            qualityLabel: '720p',
+          ),
+          ResolvedVideoCandidate(
+            url: 'https://cdn.example/v480.mp4',
+            qualityLabel: '480p',
+          ),
+          ResolvedVideoCandidate(
+            url: 'https://cdn.example/mux360.mp4',
+            isMuxed: true,
+            qualityLabel: '360p',
+          ),
+        ],
+        expiresAt: DateTime.now().add(const Duration(hours: 1)),
+      );
+
+      final List<ResolvedVideoCandidate> cascade = streams.allVideoCandidates;
+      expect(cascade.length, 3);
+      expect(cascade[0].qualityLabel, '720p');
+      expect(cascade[1].qualityLabel, '480p');
+      expect(cascade[2].isMuxed, isTrue);
+
+      expect(
+        DajovMediaEngine.isNonFatalEngineNotice(
+          'Hardware decoding failed, falling back to software decoding.',
+        ),
+        isTrue,
+      );
+      expect(
+        DajovMediaEngine.isNonFatalEngineNotice(
+          'mediacodec: codec profile rejected',
+        ),
+        isTrue,
+      );
+      expect(
+        DajovMediaEngine.isNonFatalEngineNotice(
+          'Failed to open http://127.0.0.1:5000/stream/s1: 403 Forbidden',
+        ),
+        isFalse,
+      );
     });
   });
 }

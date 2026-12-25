@@ -140,8 +140,19 @@ class PipedRemoteDatasource {
         hdVideos.isNotEmpty ? hdVideos : videoList;
 
     videoPool.sort((Map<String, dynamic> a, Map<String, dynamic> b) {
+      final String aCodec = ((a['codec'] as String?) ?? '').toLowerCase();
+      final String bCodec = ((b['codec'] as String?) ?? '').toLowerCase();
+      final int aNotAv1 = aCodec.contains('av01') ? 0 : 1;
+      final int bNotAv1 = bCodec.contains('av01') ? 0 : 1;
+      if (aNotAv1 != bNotAv1) return bNotAv1.compareTo(aNotAv1);
+      final int aAvc = aCodec.contains('avc1') ? 1 : 0;
+      final int bAvc = bCodec.contains('avc1') ? 1 : 0;
+      if (aAvc != bAvc) return bAvc.compareTo(aAvc);
       final int aHeight = (a['height'] as num?)?.toInt() ?? 0;
       final int bHeight = (b['height'] as num?)?.toInt() ?? 0;
+      final int aSweet = (aHeight >= 360 && aHeight <= 720) ? 1 : 0;
+      final int bSweet = (bHeight >= 360 && bHeight <= 720) ? 1 : 0;
+      if (aSweet != bSweet) return bSweet.compareTo(aSweet);
       if (aHeight != bHeight) return bHeight.compareTo(aHeight);
       final int aBitrate = (a['bitrate'] as num?)?.toInt() ?? 0;
       final int bBitrate = (b['bitrate'] as num?)?.toInt() ?? 0;
@@ -153,6 +164,27 @@ class PipedRemoteDatasource {
     final String? videoUrl = chosenVideo?['url'] as String?;
     final bool isVideoOnly = (chosenVideo?['videoOnly'] as bool?) ?? true;
     final String? qualityLabel = chosenVideo?['quality'] as String?;
+
+    final List<ResolvedVideoCandidate> videoFallbacks =
+        <ResolvedVideoCandidate>[];
+    final Set<int> seenH = <int>{
+      (chosenVideo?['height'] as num?)?.toInt() ?? 0,
+    };
+    for (final Map<String, dynamic> alt in videoPool.skip(1)) {
+      final String? altUrl = alt['url'] as String?;
+      if (altUrl == null || altUrl.isEmpty || altUrl == videoUrl) continue;
+      final int altH = (alt['height'] as num?)?.toInt() ?? 0;
+      if (altH > 720 || (altH > 0 && !seenH.add(altH))) continue;
+      final bool altVideoOnly = (alt['videoOnly'] as bool?) ?? true;
+      videoFallbacks.add(
+        ResolvedVideoCandidate(
+          url: altUrl,
+          isMuxed: !altVideoOnly,
+          qualityLabel: alt['quality'] as String?,
+        ),
+      );
+      if (videoFallbacks.length >= 2) break;
+    }
 
     final String? effectiveAudioUrl =
         audioUrl ?? (!isVideoOnly ? videoUrl : null);
@@ -168,6 +200,7 @@ class PipedRemoteDatasource {
       audioUrl: effectiveAudioUrl,
       videoUrl: videoUrl,
       isVideoMuxed: !isVideoOnly,
+      videoFallbacks: List<ResolvedVideoCandidate>.unmodifiable(videoFallbacks),
       audioBitrateKbps: audioKbps,
       videoQualityLabel: qualityLabel,
       expiresAt: DateTime.now().add(const Duration(minutes: 45)),

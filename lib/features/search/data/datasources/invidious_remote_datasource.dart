@@ -298,29 +298,58 @@ class InvidiousRemoteDatasource {
 
         String? videoUrl;
         String? videoQualityLabel;
+        final List<ResolvedVideoCandidate> videoFallbacks =
+            <ResolvedVideoCandidate>[];
+        final Set<int> seenHeights = <int>{};
 
         for (final Map<String, dynamic> item in videoPool) {
+          final String type = ((item['type'] as String?) ?? '').toLowerCase();
+          if (type.contains('av01') && videoUrl != null) continue;
           final String? resolved = _resolveProxiedUrl(baseUrl, videoId, item);
           if (resolved != null) {
-            videoUrl = resolved;
             final String? q = item['qualityLabel'] as String?;
             final int h = _extractHeight(item);
-            videoQualityLabel = (q != null && q.isNotEmpty)
+            final String label = (q != null && q.isNotEmpty)
                 ? q
                 : (h > 0 ? '${h}p' : 'HD');
-            isVideoMuxed = false;
-            break;
+            if (videoUrl == null) {
+              videoUrl = resolved;
+              videoQualityLabel = label;
+              isVideoMuxed = false;
+              if (h > 0) seenHeights.add(h);
+            } else if (h <= 720 &&
+                (h == 0 || seenHeights.add(h)) &&
+                videoFallbacks.length < 2) {
+              videoFallbacks.add(
+                ResolvedVideoCandidate(
+                  url: resolved,
+                  isMuxed: false,
+                  qualityLabel: label,
+                ),
+              );
+            }
           }
         }
 
-        if (videoUrl == null && muxed.isNotEmpty) {
+        if (muxed.isNotEmpty) {
           for (final Map<String, dynamic> item in muxed) {
             final String? resolved = _resolveProxiedUrl(baseUrl, videoId, item);
             if (resolved != null) {
-              videoUrl = resolved;
-              videoQualityLabel =
-                  (item['qualityLabel'] as String?) ?? '720p';
-              isVideoMuxed = true;
+              final String label =
+                  (item['qualityLabel'] as String?) ?? '360p';
+              if (videoUrl == null) {
+                videoUrl = resolved;
+                videoQualityLabel = label;
+                isVideoMuxed = true;
+              } else {
+                videoFallbacks.add(
+                  ResolvedVideoCandidate(
+                    url: resolved,
+                    isMuxed: true,
+                    qualityLabel: label,
+                  ),
+                );
+              }
               break;
             }
           }
@@ -331,6 +360,9 @@ class InvidiousRemoteDatasource {
           audioUrl: audioUrl,
           videoUrl: videoUrl,
           isVideoMuxed: isVideoMuxed,
+          videoFallbacks: List<ResolvedVideoCandidate>.unmodifiable(
+            videoFallbacks,
+          ),
           audioBitrateKbps: audioBitrateKbps,
           videoQualityLabel: videoQualityLabel,
           httpHeaders: proxyHeaders,

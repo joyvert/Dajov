@@ -22,6 +22,12 @@ class DajovMediaEngine with WidgetsBindingObserver {
     _widthSub = _player.stream.width.listen((int? _) => _emitVideoFrameReady());
     _heightSub =
         _player.stream.height.listen((int? _) => _emitVideoFrameReady());
+    _videoParamsSub = _player.stream.videoParams
+        .listen((VideoParams _) => _emitVideoFrameReady());
+    _tracksSub =
+        _player.stream.tracks.listen((Tracks _) => _emitVideoFrameReady());
+    _videoController.id.addListener(_emitVideoFrameReady);
+    _videoController.rect.addListener(_emitVideoFrameReady);
     if (_isMobileNative) {
       WidgetsBinding.instance.addObserver(this);
     }
@@ -182,6 +188,8 @@ class DajovMediaEngine with WidgetsBindingObserver {
       StreamController<bool>.broadcast();
   StreamSubscription<int?>? _widthSub;
   StreamSubscription<int?>? _heightSub;
+  StreamSubscription<VideoParams>? _videoParamsSub;
+  StreamSubscription<Tracks>? _tracksSub;
   bool _lastHasVideoFrame = false;
   bool _isDisposed = false;
   bool _isInBackground = false;
@@ -191,6 +199,37 @@ class DajovMediaEngine with WidgetsBindingObserver {
   bool _desiredPlaying = false;
   String? _loadedVideoId;
   bool _loadedHasVideo = false;
+  String? _loadedVideoQualityLabel;
+
+  /// Identifica avisos no fatales de `libmpv` (ej. caída automática de MediaCodec
+  /// a decodificación por software `lavc`, filtros o subtítulos) que jamás deben
+  /// abortar la precarga de video en segundo plano ni reiniciar la canción.
+  static bool isNonFatalEngineNotice(String rawError) {
+    final String lower = rawError.trim().toLowerCase();
+    if (lower.isEmpty) return true;
+    return lower.contains('audio filter') ||
+        lower.contains('hwdec') ||
+        lower.contains('hardware decoding') ||
+        lower.contains('falling back to software') ||
+        lower.contains('mediacodec') ||
+        lower.contains('subtitle') ||
+        lower.contains('sub-font');
+  }
+
+  static bool _isFatalStreamLoadError(String rawError) {
+    if (isNonFatalEngineNotice(rawError)) return false;
+    final String lower = rawError.trim().toLowerCase();
+    return lower.contains('failed to open') ||
+        lower.contains('403') ||
+        lower.contains('404') ||
+        lower.contains('410') ||
+        lower.contains('unrecognized file format') ||
+        lower.contains('no video or audio streams') ||
+        lower.contains('connection refused') ||
+        lower.contains('network is unreachable') ||
+        lower.contains('server returned 4') ||
+        lower.contains('server returned 5');
+  }
 
   void _emitVideoFrameReady() {
     if (_isDisposed || _hasVideoFrameController.isClosed) return;
@@ -208,19 +247,35 @@ class DajovMediaEngine with WidgetsBindingObserver {
 
   VideoController get videoController => _videoController;
 
+  String? get loadedVideoQualityLabel => _loadedVideoQualityLabel;
+
   bool hasLoadedVideoFor(String? videoId) =>
       videoId != null &&
       videoId.isNotEmpty &&
       _loadedVideoId == videoId &&
       _loadedHasVideo;
 
-  /// Verdadero cuando el decodificador de video ya emitió dimensiones reales
-  /// (>1 px) y la textura nativa tiene fotogramas válidos listos para mostrar.
-  bool get hasRenderedVideoFrame =>
-      _loadedHasVideo &&
-      !_videoTrackDisabled &&
-      (_player.state.width ?? 0) > 1 &&
-      (_player.state.height ?? 0) > 1;
+  /// Verdadero cuando el decodificador o la SurfaceTexture nativa ya dispone de
+  /// dimensiones reales (>1 px) para mostrar el video sin parpadeos ni espera.
+  bool get hasRenderedVideoFrame {
+    if (!_loadedHasVideo || _videoTrackDisabled) return false;
+    if ((_player.state.width ?? 0) > 1 && (_player.state.height ?? 0) > 1) {
+      return true;
+    }
+    final VideoParams vp = _player.state.videoParams;
+    if (((vp.dw ?? 0) > 1 && (vp.dh ?? 0) > 1) ||
+        ((vp.w ?? 0) > 1 && (vp.h ?? 0) > 1)) {
+      return true;
+    }
+    final Rect? surfaceRect = _videoController.rect.value;
+    if (_videoController.id.value != null &&
+        surfaceRect != null &&
+        surfaceRect.width > 1 &&
+        surfaceRect.height > 1) {
+      return true;
+    }
+    return false;
+  }
 
   bool get isPlaying => _player.state.playing;
   bool get isBuffering => _player.state.buffering;
@@ -267,17 +322,30 @@ class DajovMediaEngine with WidgetsBindingObserver {
 
   Future<void> ensureVideoTrackActive() async {
     if (_isDisposed || _isInBackground || !_loadedHasVideo) return;
-    final bool needsResync = _videoTrackDisabled || !hasRenderedVideoFrame;
+    // Si el decodificador de video ya está corriendo en segundo plano con
+    // dimensiones reales, el paso de Audio a Video es de 0 ms (sin re-seek ni pausa).
+    if (!_videoTrackDisabled && hasRenderedVideoFrame) {
+      if (_desiredPlaying && !_player.state.playing) {
+        await _player.play();
+      }
+      _emitVideoFrameReady();
+      return;
+    }
+
+    final bool wasDisabled = _videoTrackDisabled;
     _videoTrackDisabled = false;
     await _player.setVideoTrack(VideoTrack.auto());
     if (_isDisposed) return;
-    // Si el decodificador de video estuvo desactivado (p. ej. tras estar en segundo
-    // plano) o todavía no emitió un fotograma, resincronizar en el segundo exacto
-    // para forzar al demuxer de video a saltar al keyframe actual y pintar la textura.
-    if (needsResync) {
+
+    // Resincronizar únicamente cuando el decodificador venía apagado (p. ej. tras
+    // encender la pantalla del celular) o aún no pintó su primer keyframe.
+    if (wasDisabled || !hasRenderedVideoFrame) {
       final Duration currentPos = _player.state.position;
       if (currentPos > const Duration(milliseconds: 250)) {
         await _player.seek(currentPos);
+      }
+      if (_desiredPlaying && !_player.state.playing) {
+        await _player.play();
       }
     }
     _emitVideoFrameReady();
@@ -314,12 +382,25 @@ class DajovMediaEngine with WidgetsBindingObserver {
         streams.audioUrl,
         headers: streams.httpHeaders,
       );
-      final String? localVideoUrl = streams.hasVideoStream
-          ? await LocalStreamProxy.instance.registerUrl(
-              streams.videoUrl!,
-              headers: streams.httpHeaders,
-            )
-          : null;
+
+      final List<ResolvedVideoCandidate> rawVideoCandidates =
+          streams.allVideoCandidates;
+      final List<({String localUrl, bool isMuxed, String? qualityLabel})>
+          proxiedVideos =
+          <({String localUrl, bool isMuxed, String? qualityLabel})>[];
+      for (final ResolvedVideoCandidate candidate in rawVideoCandidates) {
+        final String proxied = await LocalStreamProxy.instance.registerUrl(
+          candidate.url,
+          headers: streams.httpHeaders,
+        );
+        if (proxied.isNotEmpty) {
+          proxiedVideos.add((
+            localUrl: proxied,
+            isMuxed: candidate.isMuxed,
+            qualityLabel: candidate.qualityLabel,
+          ));
+        }
+      }
 
       if (_isDisposed || epoch != _loadEpoch) return;
 
@@ -330,53 +411,92 @@ class DajovMediaEngine with WidgetsBindingObserver {
           startVideoDisabled ? VideoTrack.no() : VideoTrack.auto();
 
       _loadedHasVideo = false;
+      _loadedVideoQualityLabel = null;
       _videoTrackDisabled = startVideoDisabled;
       _emitVideoFrameReady();
 
-      // Precargar Video HD + Audio HQ juntos desde el inicio para que el cambio
-      // Audio <-> Video sea instantáneo (0 ms), manteniendo la imagen sincronizada
-      // con la música. Si el flujo de video fallara, cae limpio a Audio HQ.
-      if (localVideoUrl != null && localVideoUrl.isNotEmpty) {
+      // Precargar Video HD + Audio HQ juntos en paralelo desde el inicio (con
+      // cascada automática 720p H.264 -> 480p H.264 -> 360p/muxed) para que el
+      // cambio Audio <-> Video sea instantáneo (0 ms) en cualquier canción.
+      for (int idx = 0; idx < proxiedVideos.length; idx++) {
+        if (_isDisposed || epoch != _loadEpoch) return;
+        final ({String localUrl, bool isMuxed, String? qualityLabel}) candidate =
+            proxiedVideos[idx];
+        final Duration candidateTimeout = idx == 0
+            ? const Duration(milliseconds: 6500)
+            : const Duration(milliseconds: 5000);
         try {
-          if (streams.isVideoMuxed) {
+          await _clearExternalAudioFilesProperty();
+          if (candidate.isMuxed) {
             await _player.open(
               Media(
-                localVideoUrl,
+                candidate.localUrl,
                 start: effectiveStart,
               ),
               play: false,
             );
-            await _waitForTrackReady(expectVideo: true, epoch: epoch);
+            await _waitForTrackReady(
+              expectVideo: true,
+              expectAudio: true,
+              epoch: epoch,
+              timeout: candidateTimeout,
+            );
             if (_isDisposed || epoch != _loadEpoch) return;
             await _player.setVideoTrack(initialVideoTrack);
             await _player.setAudioTrack(AudioTrack.auto());
           } else {
-            await _player.open(
-              Media(
-                localVideoUrl,
-                start: effectiveStart,
-              ),
-              play: false,
-            );
-            await _waitForTrackReady(expectVideo: true, epoch: epoch);
+            // Adjuntar `audio-files` antes de `open()` para que libmpv abra
+            // Video + Audio HQ en un solo ciclo atómico al mismo timestamp
+            // sin colisionar con AndroidVideoController.widListener().
+            await _setExternalAudioFilesProperty(localAudioUrl);
+            try {
+              await _player.open(
+                Media(
+                  candidate.localUrl,
+                  start: effectiveStart,
+                ),
+                play: false,
+              );
+              await _waitForTrackReady(
+                expectVideo: true,
+                expectAudio: false,
+                epoch: epoch,
+                timeout: candidateTimeout,
+              );
+            } finally {
+              await _clearExternalAudioFilesProperty();
+            }
             if (_isDisposed || epoch != _loadEpoch) return;
             await _player.setVideoTrack(initialVideoTrack);
-            await _player.setAudioTrack(
-              AudioTrack.uri(
-                localAudioUrl,
-                title: 'Dajov HQ Audio',
-              ),
-            );
-            await _waitForTrackReady(expectVideo: false, epoch: epoch);
-            if (_isDisposed || epoch != _loadEpoch) return;
-            if (startPosition > Duration.zero) {
-              await _player.seek(startPosition);
+
+            if (_player.state.tracks.audio.length <= 2) {
+              await _player.setAudioTrack(
+                AudioTrack.uri(
+                  localAudioUrl,
+                  title: 'Dajov HQ Audio',
+                ),
+              );
+              await _waitForTrackReady(
+                expectVideo: false,
+                expectAudio: true,
+                epoch: epoch,
+                timeout: const Duration(milliseconds: 4500),
+              );
+              if (_isDisposed || epoch != _loadEpoch) return;
+              if (startPosition > Duration.zero) {
+                await _player.seek(startPosition);
+              }
+            } else {
+              final AudioTrack externalTrack = _player.state.tracks.audio.last;
+              await _player.setAudioTrack(externalTrack);
             }
           }
 
           if (_isDisposed || epoch != _loadEpoch) return;
           _loadedVideoId = streams.videoId;
           _loadedHasVideo = true;
+          _loadedVideoQualityLabel =
+              candidate.qualityLabel ?? streams.videoQualityLabel;
           _videoTrackDisabled = startVideoDisabled;
           _emitVideoFrameReady();
           await _reapplyAudioChainAfterOpen();
@@ -384,15 +504,17 @@ class DajovMediaEngine with WidgetsBindingObserver {
             await _player.play();
             _scheduleRuntimeAudioDiagnostics(epoch);
           }
+          _emitVideoFrameReady();
           return;
         } catch (_) {
+          await _clearExternalAudioFilesProperty();
           if (_isDisposed || epoch != _loadEpoch) return;
-          // Si el flujo de video fallara o expirara, caer limpiamente a Audio HQ
-          // para que la reproducción nunca se quede colgada cargando.
+          // Intentar el siguiente candidato de video (480p / 360p / muxed) antes de rendirse.
         }
       }
 
       if (_isDisposed || epoch != _loadEpoch) return;
+      await _clearExternalAudioFilesProperty();
       await _player.open(
         Media(
           localAudioUrl,
@@ -400,11 +522,16 @@ class DajovMediaEngine with WidgetsBindingObserver {
         ),
         play: false,
       );
-      await _waitForTrackReady(expectVideo: false, epoch: epoch);
+      await _waitForTrackReady(
+        expectVideo: false,
+        expectAudio: true,
+        epoch: epoch,
+      );
       if (_isDisposed || epoch != _loadEpoch) return;
       await _player.setVideoTrack(VideoTrack.no());
       _loadedVideoId = streams.videoId;
       _loadedHasVideo = false;
+      _loadedVideoQualityLabel = null;
       _videoTrackDisabled = true;
       _emitVideoFrameReady();
       await _reapplyAudioChainAfterOpen();
@@ -431,6 +558,7 @@ class DajovMediaEngine with WidgetsBindingObserver {
       final Duration? effectiveStart =
           startPosition > Duration.zero ? startPosition : null;
 
+      await _clearExternalAudioFilesProperty();
       await _player.open(
         Media(
           filePath,
@@ -438,11 +566,16 @@ class DajovMediaEngine with WidgetsBindingObserver {
         ),
         play: false,
       );
-      await _waitForTrackReady(expectVideo: false, epoch: epoch);
+      await _waitForTrackReady(
+        expectVideo: false,
+        expectAudio: true,
+        epoch: epoch,
+      );
       if (_isDisposed || epoch != _loadEpoch) return;
       await _player.setVideoTrack(VideoTrack.no());
       _loadedVideoId = mediaId;
       _loadedHasVideo = false;
+      _loadedVideoQualityLabel = null;
       _videoTrackDisabled = true;
       _emitVideoFrameReady();
       await _reapplyAudioChainAfterOpen();
@@ -470,14 +603,33 @@ class DajovMediaEngine with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _setExternalAudioFilesProperty(String audioUri) async {
+    if (_isDisposed || kIsWeb || _player.platform is! NativePlayer) return;
+    await _setNativePropertySafe(_player.platform, 'audio-files', audioUri);
+  }
+
+  Future<void> _clearExternalAudioFilesProperty() async {
+    if (_isDisposed || kIsWeb || _player.platform is! NativePlayer) return;
+    await _setNativePropertySafe(_player.platform, 'audio-files', '');
+  }
+
   Future<void> _waitForTrackReady({
     required bool expectVideo,
+    required bool expectAudio,
     required int epoch,
+    Duration timeout = const Duration(seconds: 7),
   }) async {
     if (_isDisposed || epoch != _loadEpoch) return;
 
     bool hasExpectedTracks(Tracks tracks) {
-      return expectVideo ? tracks.video.length > 2 : tracks.audio.length > 2;
+      final bool videoOk = !expectVideo ||
+          tracks.video.any(
+            (VideoTrack t) =>
+                t.id != 'auto' && t.id != 'no' && t.albumart != true,
+          );
+      final bool audioOk = !expectAudio ||
+          tracks.audio.any((AudioTrack t) => t.id != 'auto' && t.id != 'no');
+      return videoOk && audioOk;
     }
 
     if (hasExpectedTracks(_player.state.tracks)) {
@@ -510,6 +662,11 @@ class DajovMediaEngine with WidgetsBindingObserver {
         unawaited(clearAudioFilters());
         return;
       }
+      // Ignorar avisos no fatales (ej. caída automática de MediaCodec hwdec a
+      // decodificador por software) para no cancelar el video innecesariamente.
+      if (!_isFatalStreamLoadError(clean)) {
+        return;
+      }
       if (!completer.isCompleted) {
         completer.completeError(StateError(clean));
       }
@@ -521,7 +678,7 @@ class DajovMediaEngine with WidgetsBindingObserver {
     );
 
     try {
-      await completer.future.timeout(const Duration(seconds: 7));
+      await completer.future.timeout(timeout);
     } finally {
       cancelPoller.cancel();
       await tracksSub.cancel();
@@ -621,8 +778,12 @@ class DajovMediaEngine with WidgetsBindingObserver {
     _loadEpoch++;
     _audioDiagTimer?.cancel();
     _audioDiagTimer = null;
+    _videoController.id.removeListener(_emitVideoFrameReady);
+    _videoController.rect.removeListener(_emitVideoFrameReady);
     await _widthSub?.cancel();
     await _heightSub?.cancel();
+    await _videoParamsSub?.cancel();
+    await _tracksSub?.cancel();
     await _hasVideoFrameController.close();
     if (_isMobileNative) {
       WidgetsBinding.instance.removeObserver(this);

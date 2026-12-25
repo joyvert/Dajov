@@ -544,8 +544,14 @@ class _MobileSwipeableMediaStageState
     final DajovTrack track = playerState.currentTrack;
     final bool hasVideo = playerState.canUseVideo;
     final Color accent = Color(track.accentColorValue);
+    final bool hasLiveVideoReady =
+        playerState.mode == PlaybackMode.video &&
+        playerState.hasVideoFrame &&
+        playerState.isPlaying &&
+        !playerState.isSwitchingMode;
     final bool isBufferingVisible = playerState.isSwitchingMode ||
-        (playerState.isBuffering &&
+        (!hasLiveVideoReady &&
+            playerState.isBuffering &&
             (playerState.mode == PlaybackMode.video ||
                 !playerState.isPlaying ||
                 playerState.position == Duration.zero ||
@@ -1164,12 +1170,15 @@ class _MediaViewportStage extends StatelessWidget {
                     ),
                   ),
 
-                  // Capa 3: Indicador de carga cuando está sincronizando o esperando stream inicial
+                  // Capa 3: Indicador de carga cuando está sincronizando o esperando primer fotograma
                   if (playerState.isSwitchingMode ||
                       (showVideoStage &&
                           !kIsWeb &&
                           !playerState.hasVideoFrame) ||
                       (playerState.isBuffering &&
+                          !(showVideoStage &&
+                              (kIsWeb || playerState.hasVideoFrame) &&
+                              playerState.isPlaying) &&
                           (showVideoStage ||
                               !playerState.isPlaying ||
                               playerState.position == Duration.zero ||

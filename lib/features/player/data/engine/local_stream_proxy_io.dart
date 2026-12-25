@@ -24,7 +24,8 @@ class LocalStreamProxy {
 
   static const int _initialChunkSize = 256 * 1024;
   static const int _chunkSize = 512 * 1024;
-  static const int _maxRegisteredEntries = 60;
+  static const int _flushThresholdBytes = 64 * 1024;
+  static const int _maxRegisteredEntries = 240;
   static const Duration _chunkTimeout = Duration(seconds: 12);
 
   HttpServer? _server;
@@ -32,10 +33,11 @@ class LocalStreamProxy {
   final HttpClient _httpClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 10)
     ..idleTimeout = const Duration(seconds: 15)
-    ..maxConnectionsPerHost = 12
+    ..maxConnectionsPerHost = 16
     ..userAgent = null;
 
   final Map<String, _ProxiedSource> _sources = <String, _ProxiedSource>{};
+  final Map<String, String> _urlToToken = <String, String>{};
   int _counter = 0;
 
   Future<void> _ensureStarted() async {
@@ -82,8 +84,19 @@ class LocalStreamProxy {
     final HttpServer? server = _server;
     if (server == null) return remoteUrl;
 
+    final String? existingToken = _urlToToken[remoteUrl];
+    if (existingToken != null && _sources.containsKey(existingToken)) {
+      final _ProxiedSource existing = _sources.remove(existingToken)!;
+      _sources[existingToken] = existing;
+      return 'http://127.0.0.1:${server.port}/stream/$existingToken';
+    }
+
     if (_sources.length >= _maxRegisteredEntries) {
-      _sources.remove(_sources.keys.first);
+      final String evictedToken = _sources.keys.first;
+      final _ProxiedSource? evicted = _sources.remove(evictedToken);
+      if (evicted != null && _urlToToken[evicted.remoteUrl] == evictedToken) {
+        _urlToToken.remove(evicted.remoteUrl);
+      }
     }
 
     final String token = 's${++_counter}_${DateTime.now().microsecondsSinceEpoch}';
@@ -91,6 +104,7 @@ class LocalStreamProxy {
       remoteUrl: remoteUrl,
       headers: Map<String, String>.unmodifiable(headers),
     );
+    _urlToToken[remoteUrl] = token;
 
     return 'http://127.0.0.1:${server.port}/stream/$token';
   }
@@ -105,12 +119,14 @@ class LocalStreamProxy {
       }
 
       final String token = segments[1];
-      final _ProxiedSource? source = _sources[token];
+      final _ProxiedSource? source = _sources.remove(token);
       if (source == null) {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
         return;
       }
+      // Refrescar orden LRU para que los flujos activos de Video + Audio jamás se expulsen.
+      _sources[token] = source;
 
       final String? rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
       final ({int start, int? end}) parsedRange = _parseRangeHeader(rangeHeader);
@@ -135,8 +151,14 @@ class LocalStreamProxy {
 
       if (firstRes.statusCode != HttpStatus.ok &&
           firstRes.statusCode != HttpStatus.partialContent) {
+        final String? upstreamRange =
+            firstRes.headers.value(HttpHeaders.contentRangeHeader);
         await firstRes.drain<void>();
         request.response.statusCode = firstRes.statusCode;
+        if (upstreamRange != null && upstreamRange.isNotEmpty) {
+          request.response.headers
+              .set(HttpHeaders.contentRangeHeader, upstreamRange);
+        }
         await request.response.close();
         return;
       }
@@ -208,14 +230,31 @@ class LocalStreamProxy {
         }),
       );
 
+      int unflushedBytes = 0;
+
+      Future<bool> flushPendingSafe() async {
+        if (clientClosed || unflushedBytes == 0) return !clientClosed;
+        try {
+          unflushedBytes = 0;
+          await request.response.flush();
+          return !clientClosed;
+        } catch (_) {
+          clientClosed = true;
+          return false;
+        }
+      }
+
       Future<bool> writeChunkSafe(List<int> chunk) async {
         if (clientClosed) return false;
         try {
           request.response.add(chunk);
-          // Backpressure real hacia libmpv: evita que el video 720p sature
-          // la conexión móvil o acumule decenas de MB en RAM y detecta al
-          // instante si libmpv cerró el socket tras un seek o cambio de pista.
-          await request.response.flush();
+          unflushedBytes += chunk.length;
+          // Backpressure coalescido cada 64 KB: mantiene RAM <= 64 KB y detecta
+          // desconexiones tras un seek sin bloquear Video 720p + Audio HQ con
+          // decenas de micro-flushes por bloque en celulares.
+          if (unflushedBytes >= _flushThresholdBytes) {
+            return await flushPendingSafe();
+          }
           return !clientClosed;
         } catch (_) {
           clientClosed = true;
@@ -228,6 +267,7 @@ class LocalStreamProxy {
         firstRes,
         onChunk: writeChunkSafe,
       );
+      await flushPendingSafe();
       cursor += firstPipe.bytesWritten;
 
       // Si el servidor origen devolvió 200 OK (flujo completo sin Range), ya
@@ -274,6 +314,7 @@ class LocalStreamProxy {
           nextRes,
           onChunk: writeChunkSafe,
         );
+        await flushPendingSafe();
         if (piped.bytesWritten == 0) break;
         cursor += piped.bytesWritten;
 
@@ -409,6 +450,7 @@ class LocalStreamProxy {
 
   Future<void> dispose() async {
     _sources.clear();
+    _urlToToken.clear();
     _httpClient.close(force: true);
     await _server?.close(force: true);
     _server = null;

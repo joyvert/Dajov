@@ -238,7 +238,9 @@
             if (!player.isMuted || !player.isMuted()) {
               player.mute();
             }
-          } else if (mainState === 2 || mainState === 0 || mainState === 3) {
+          } else if (mainState === 2 || mainState === 0) {
+            // Solo pausar el flujo Web Audio cuando el usuario pausó o terminó (jamás
+            // cuando el IFrame oculto en segundo plano reporta buffering temporal state=3).
             if (!waAudio.paused) {
               waAudio.pause();
             }
@@ -670,6 +672,21 @@
             shell.style.height = Math.round(height) + 'px';
             shell.style.zIndex = '9999';
             shell.style.pointerEvents = 'none';
+            // Si el navegador había ralentizado el IFrame mientras sonaba en modo Audio,
+            // resincronizarlo al milisegundo exacto de Web Audio al pasar a Video HD.
+            if (waActive && waAudio && !waAudio.paused && player && playerReady) {
+              try {
+                var targetSec = waAudio.currentTime || 0;
+                var ytSec = player.getCurrentTime ? (player.getCurrentTime() || 0) : 0;
+                var ytSt = player.getPlayerState ? player.getPlayerState() : 1;
+                if (Math.abs(targetSec - ytSec) > 0.35) {
+                  player.seekTo(targetSec, true);
+                }
+                if (ytSt !== 1) {
+                  player.playVideo();
+                }
+              } catch (_) {}
+            }
           } else {
             shell.style.left = 'auto';
             shell.style.top = 'auto';
